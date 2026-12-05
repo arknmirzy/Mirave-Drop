@@ -1,0 +1,939 @@
+class MiraveDropApp {
+  constructor() {
+    this.items = [];
+    this.devices = [];
+    this.selfId = null;
+    this.customDeviceName = (localStorage.getItem('mirave_drop_device_name') || '').trim();
+    this._eventSource = null;
+    this.filter = 'all';
+    this.searchQuery = '';
+    this.lanUrl = window.location.origin;
+    this._dragCounter = 0;
+
+    this.dragOverlay = document.getElementById('drag-overlay');
+    this.dropzone = document.getElementById('dropzone');
+    this.fileInput = document.getElementById('file-input');
+    this.pickBtn = document.getElementById('btn-pick-files');
+    this.progressWrap = document.getElementById('upload-progress-wrap');
+    this.progressFill = document.getElementById('upload-progress-fill');
+    this.progressPct = document.getElementById('upload-pct-label');
+    this.progressLabel = document.getElementById('upload-status-label');
+
+    this.textInput = document.getElementById('text-input');
+    this.sendTextBtn = document.getElementById('btn-send-text');
+    this.pasteSendBtn = document.getElementById('btn-paste-send');
+
+    this.feedList = document.getElementById('feed-list');
+    this.emptyState = document.getElementById('empty-state');
+    this.clearAllBtn = document.getElementById('btn-clear-all');
+    this.filterChips = document.querySelectorAll('#filter-chips .chip');
+    this.searchInput = document.getElementById('search-input');
+
+    this.statusPill = document.getElementById('status-pill');
+    this.clientCountText = document.getElementById('client-count-text');
+    this.devicesModal = document.getElementById('devices-modal');
+    this.devicesList = document.getElementById('devices-list');
+
+    this.qrInlineBox = document.getElementById('qr-inline-box');
+    this.lanUrlText = document.getElementById('lan-url-text');
+    this.lanUrlTop = document.getElementById('lan-url-top');
+    this.qrModal = document.getElementById('qr-modal');
+    this.qrModalBox = document.getElementById('qr-modal-box');
+    this.lanUrlModalText = document.getElementById('lan-url-modal-text');
+
+    this.previewModal = document.getElementById('preview-modal');
+    this.previewTitle = document.getElementById('preview-title');
+    this.previewBody = document.getElementById('preview-body');
+    this.previewDownloadBtn = document.getElementById('preview-download-btn');
+
+    this.bindEvents();
+    this.loadInfo();
+    this.loadItems();
+    this.connectSSE();
+  }
+
+  bindEvents() {
+    this.pickBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.fileInput?.click();
+    });
+
+    this.dropzone?.addEventListener('click', () => this.fileInput?.click());
+    this.dropzone?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.fileInput?.click();
+      }
+    });
+
+    this.fileInput?.addEventListener('change', () => {
+      if (this.fileInput.files?.length) {
+        this.uploadFiles(this.fileInput.files);
+        this.fileInput.value = '';
+      }
+    });
+
+    // Global window drag & drop
+    window.addEventListener('dragenter', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      this._dragCounter++;
+      this.dragOverlay?.classList.remove('hidden');
+    });
+
+    window.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      this._dragCounter = Math.max(0, this._dragCounter - 1);
+      if (this._dragCounter === 0) {
+        this.dragOverlay?.classList.add('hidden');
+      }
+    });
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this._dragCounter = 0;
+      this.dragOverlay?.classList.add('hidden');
+      const files = e.dataTransfer?.files;
+      if (files?.length) {
+        this.uploadFiles(files);
+      }
+    });
+
+    // Ctrl+V paste image/files anywhere when not typing in inputs
+    window.addEventListener('paste', (e) => {
+      const activeTag = document.activeElement?.tagName;
+      const files = Array.from(e.clipboardData?.files || []);
+      if (files.length > 0) {
+        e.preventDefault();
+        this.uploadFiles(files);
+        return;
+      }
+      if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
+        const text = e.clipboardData?.getData('text/plain') || '';
+        if (text.trim()) {
+          e.preventDefault();
+          this.textInput.value = text;
+          this.sendText();
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        this.qrModal?.classList.add('hidden');
+        this.devicesModal?.classList.add('hidden');
+        document.getElementById('bg-studio-modal')?.classList.add('hidden');
+        this.closePreview();
+      }
+    });
+
+    this.statusPill?.addEventListener('click', () => {
+      const nameInput = document.getElementById('device-name-input');
+      if (nameInput) nameInput.value = this.customDeviceName;
+      this.renderDevices();
+      this.devicesModal?.classList.remove('hidden');
+    });
+    document.getElementById('btn-save-device-name')?.addEventListener('click', () => {
+      const nameInput = document.getElementById('device-name-input');
+      const next = (nameInput?.value || '').trim().slice(0, 32);
+      this.customDeviceName = next;
+      if (next) localStorage.setItem('mirave_drop_device_name', next);
+      else localStorage.removeItem('mirave_drop_device_name');
+      this.connectSSE();
+      this.showToast(next ? `Nama perangkat diubah ke "${next}"` : 'Nama perangkat kembali ke otomatis');
+    });
+    document.getElementById('device-name-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('btn-save-device-name')?.click();
+      }
+    });
+    document.getElementById('btn-close-devices')?.addEventListener('click', () => {
+      this.devicesModal?.classList.add('hidden');
+    });
+    this.devicesModal?.addEventListener('click', (e) => {
+      if (e.target === this.devicesModal) this.devicesModal.classList.add('hidden');
+    });
+
+    this.sendTextBtn?.addEventListener('click', () => this.sendText());
+
+    this.textInput?.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        this.sendText();
+      }
+    });
+
+    this.pasteSendBtn?.addEventListener('click', async () => {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (!clip.trim()) {
+          this.showToast('Clipboard kosong.');
+          return;
+        }
+        this.textInput.value = clip;
+        await this.sendText();
+      } catch {
+        this.showToast('Izin clipboard ditolak. Tempel manual atau tekan Ctrl+V.');
+        this.textInput?.focus();
+      }
+    });
+
+    this.filterChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        this.filterChips.forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        this.filter = chip.dataset.filter || 'all';
+        this.renderItems();
+      });
+    });
+
+    this.searchInput?.addEventListener('input', () => {
+      this.searchQuery = (this.searchInput.value || '').trim().toLowerCase();
+      this.renderItems();
+    });
+
+    this.clearAllBtn?.addEventListener('click', async () => {
+      if (this.items.length === 0) return;
+      if (!confirm('Hapus semua file dan teks yang dibagikan?')) return;
+      try {
+        await fetch('/api/items', { method: 'DELETE' });
+        this.items = [];
+        this.renderItems();
+        this.showToast('Semua kiriman dibersihkan.');
+      } catch {
+        this.showToast('Gagal menghapus semua item.');
+      }
+    });
+
+    document.getElementById('btn-show-qr')?.addEventListener('click', () => {
+      this.qrModal?.classList.remove('hidden');
+    });
+
+    document.getElementById('btn-close-qr')?.addEventListener('click', () => {
+      this.qrModal?.classList.add('hidden');
+    });
+
+    this.qrModal?.addEventListener('click', (e) => {
+      if (e.target === this.qrModal) this.qrModal.classList.add('hidden');
+    });
+
+    document.getElementById('btn-copy-lan-top')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
+    document.getElementById('btn-copy-lan-url')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
+    document.getElementById('btn-copy-lan-modal')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
+
+    document.getElementById('btn-close-preview')?.addEventListener('click', () => this.closePreview());
+    this.previewModal?.addEventListener('click', (e) => {
+      if (e.target === this.previewModal) this.closePreview();
+    });
+  }
+
+  async loadInfo() {
+    try {
+      const res = await fetch('/api/info');
+      const data = await res.json();
+      if (data.lanUrl) {
+        this.lanUrl = data.lanUrl;
+        if (this.lanUrlText) this.lanUrlText.textContent = data.lanUrl;
+        if (this.lanUrlTop) this.lanUrlTop.textContent = `${data.lanIp}:${data.port}`;
+        if (this.lanUrlModalText) this.lanUrlModalText.textContent = data.lanUrl;
+      }
+      if (data.qrSvg) {
+        if (this.qrInlineBox) this.qrInlineBox.innerHTML = data.qrSvg;
+        if (this.qrModalBox) this.qrModalBox.innerHTML = data.qrSvg;
+      }
+      if (Array.isArray(data.devices)) {
+        this.devices = data.devices;
+        this.renderDevices();
+      }
+      this.updateClientCount(data.clientCount || 1);
+    } catch {}
+  }
+
+  async loadItems() {
+    try {
+      const res = await fetch('/api/items');
+      const data = await res.json();
+      if (Array.isArray(data.items)) {
+        this.items = data.items;
+        this.renderItems();
+      }
+    } catch {}
+  }
+
+  connectSSE() {
+    if (this._eventSource) {
+      this._eventSource.close();
+      this._eventSource = null;
+    }
+    const qs = this.customDeviceName ? `?name=${encodeURIComponent(this.customDeviceName)}` : '';
+    const es = new EventSource(`/api/events${qs}`);
+    this._eventSource = es;
+
+    es.addEventListener('connected', (e) => {
+      this.statusPill?.classList.remove('offline');
+      try {
+        const d = JSON.parse(e.data);
+        if (d.selfId) this.selfId = d.selfId;
+        if (Array.isArray(d.devices)) {
+          this.devices = d.devices;
+          this.renderDevices();
+        }
+        this.updateClientCount(d.clientCount || 1);
+      } catch {}
+    });
+
+    es.addEventListener('clients', (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        if (Array.isArray(d.devices)) {
+          this.devices = d.devices;
+          this.renderDevices();
+        }
+        this.updateClientCount(d.clientCount || 1);
+      } catch {}
+    });
+
+    es.addEventListener('items_added', (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        const incoming = d.items || [];
+        let changed = false;
+        for (let i = incoming.length - 1; i >= 0; i--) {
+          const item = incoming[i];
+          if (!this.items.some(x => x.id === item.id)) {
+            this.items.unshift(item);
+            changed = true;
+          }
+        }
+        if (changed) this.renderItems();
+      } catch {}
+    });
+
+    es.addEventListener('item_deleted', (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        this.items = this.items.filter(x => x.id !== d.id);
+        this.renderItems();
+      } catch {}
+    });
+
+    es.addEventListener('items_cleared', () => {
+      this.items = [];
+      this.renderItems();
+    });
+
+    es.onerror = () => {
+      this.statusPill?.classList.add('offline');
+      if (this.clientCountText) this.clientCountText.textContent = 'Menghubungkan ulang...';
+    };
+  }
+
+  updateClientCount(count) {
+    if (!this.clientCountText) return;
+    this.clientCountText.textContent = `${count} perangkat`;
+  }
+
+  renderDevices() {
+    if (!this.devicesList) return;
+    if (!this.devices || this.devices.length === 0) {
+      this.devicesList.innerHTML = '<div class="empty-state" style="padding:24px"><p>Belum ada perangkat terhubung</p></div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const dev of this.devices) {
+      const isSelf = this.selfId && dev.id === this.selfId;
+      const isMobile = dev.kind === 'mobile';
+      const row = document.createElement('div');
+      row.className = 'device-row';
+      row.innerHTML = `
+        <div class="device-row-icon">
+          ${isMobile
+            ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>'
+            : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'}
+        </div>
+        <div class="device-row-info">
+          <div class="device-row-name">
+            <span>${this.escapeHtml(dev.device || 'Perangkat')}</span>
+            ${isSelf ? '<span class="device-self-tag">Perangkat ini</span>' : ''}
+          </div>
+          <div class="device-row-meta">${this.escapeHtml(dev.browser || 'Browser')} • ${this.escapeHtml(dev.ip || 'LAN')} • ${this.formatTime(dev.connectedAt)}</div>
+        </div>
+        <span class="device-live-dot" title="Online"></span>
+      `;
+      frag.appendChild(row);
+    }
+
+    this.devicesList.innerHTML = '';
+    this.devicesList.appendChild(frag);
+  }
+
+  uploadFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const formData = new FormData();
+    let totalBytes = 0;
+    for (const f of files) {
+      const name = f.name || `clipboard-${Date.now()}.png`;
+      formData.append('files', f, name);
+      totalBytes += f.size || 0;
+    }
+
+    this.progressWrap?.classList.remove('hidden');
+    if (this.progressFill) this.progressFill.style.width = '0%';
+    if (this.progressPct) this.progressPct.textContent = '0%';
+    if (this.progressLabel) {
+      this.progressLabel.textContent = files.length === 1
+        ? `${files[0].name || 'Gambar'}`
+        : `${files.length} file (${this.formatSize(totalBytes)})`;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    if (this.customDeviceName) {
+      xhr.setRequestHeader('X-Device-Name', this.customDeviceName);
+    }
+
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+      if (this.progressFill) this.progressFill.style.width = `${pct}%`;
+      if (this.progressPct) this.progressPct.textContent = `${this.formatSize(e.loaded)} / ${this.formatSize(e.total)} (${pct}%)`;
+    };
+
+    xhr.onload = () => {
+      setTimeout(() => this.progressWrap?.classList.add('hidden'), 500);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const res = JSON.parse(xhr.responseText);
+          if (Array.isArray(res.items)) {
+            for (let i = res.items.length - 1; i >= 0; i--) {
+              const it = res.items[i];
+              if (!this.items.some(x => x.id === it.id)) {
+                this.items.unshift(it);
+              }
+            }
+            this.renderItems();
+          }
+        } catch {}
+        this.showToast(`${files.length} file terkirim!`);
+      } else {
+        this.showToast('Gagal mengunggah file.');
+      }
+    };
+
+    xhr.onerror = () => {
+      this.progressWrap?.classList.add('hidden');
+      this.showToast('Koneksi terputus saat mengunggah.');
+    };
+
+    xhr.send(formData);
+  }
+
+  async sendText() {
+    const text = (this.textInput?.value || '').trim();
+    if (!text) return;
+
+    this.sendTextBtn.disabled = true;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (this.customDeviceName) {
+        headers['X-Device-Name'] = this.customDeviceName;
+      }
+      const res = await fetch('/api/text', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text })
+      });
+      const data = await res.json();
+      if (res.ok && data.item) {
+        if (!this.items.some(x => x.id === data.item.id)) {
+          this.items.unshift(data.item);
+          this.renderItems();
+        }
+        this.textInput.value = '';
+        this.showToast('Teks terkirim!');
+      } else {
+        this.showToast(data.error || 'Gagal mengirim teks.');
+      }
+    } catch {
+      this.showToast('Gagal mengirim teks.');
+    } finally {
+      this.sendTextBtn.disabled = false;
+    }
+  }
+
+  async deleteItem(id) {
+    try {
+      const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) {
+        this.items = this.items.filter(x => x.id !== id);
+        this.renderItems();
+      }
+    } catch {
+      this.showToast('Gagal menghapus item.');
+    }
+  }
+
+  updateCounts() {
+    const allCount = this.items.length;
+    const mediaCount = this.items.filter(it => it.type === 'file' && (it.category === 'image' || it.category === 'video')).length;
+    const filesCount = this.items.filter(it => it.type === 'file' && it.category !== 'image' && it.category !== 'video').length;
+    const textCount = this.items.filter(it => it.type === 'text').length;
+
+    const set = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    set('count-all', allCount);
+    set('count-media', mediaCount);
+    set('count-files', filesCount);
+    set('count-text', textCount);
+  }
+
+  getFilteredItems() {
+    let list = this.items;
+    if (this.filter === 'text') list = list.filter(it => it.type === 'text');
+    else if (this.filter === 'media') list = list.filter(it => it.type === 'file' && (it.category === 'image' || it.category === 'video'));
+    else if (this.filter === 'files') list = list.filter(it => it.type === 'file' && it.category !== 'image' && it.category !== 'video');
+
+    if (this.searchQuery) {
+      list = list.filter(it => {
+        const hay = `${it.name || ''} ${it.text || ''} ${it.device || ''}`.toLowerCase();
+        return hay.includes(this.searchQuery);
+      });
+    }
+    return list;
+  }
+
+  renderItems() {
+    if (!this.feedList) return;
+    this.updateCounts();
+    const filtered = this.getFilteredItems();
+
+    if (filtered.length === 0) {
+      this.feedList.innerHTML = '';
+      if (this.emptyState) {
+        this.emptyState.classList.remove('hidden');
+        this.feedList.appendChild(this.emptyState);
+      }
+      return;
+    }
+
+    this.emptyState?.classList.add('hidden');
+    const frag = document.createDocumentFragment();
+
+    for (const item of filtered) {
+      const card = document.createElement('article');
+      card.className = 'item-card';
+      const timeStr = this.formatTime(item.createdAt);
+      const device = this.escapeHtml(item.device || 'Perangkat');
+
+      if (item.type === 'text') {
+        const safeText = this.escapeHtml(item.text);
+        card.innerHTML = `
+          <div class="item-row">
+            <div class="item-icon-box">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                ${item.isUrl
+                  ? '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
+                  : '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>'}
+              </svg>
+            </div>
+            <div class="item-info">
+              <div class="item-title">${item.isUrl ? 'Tautan' : 'Catatan Teks'}</div>
+              <div class="item-meta">
+                <span class="device-badge">${device}</span>
+                <span>${timeStr}</span>
+              </div>
+            </div>
+            <div class="item-actions">
+              ${item.isUrl ? `<a class="icon-btn" href="${this.escapeHtml(item.text)}" target="_blank" rel="noopener noreferrer" title="Buka Link">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              </a>` : ''}
+              <button type="button" class="icon-btn btn-copy-item" title="Salin Teks">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" class="icon-btn delete btn-delete-item" title="Hapus">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="item-text-box">${safeText}</div>
+        `;
+        card.querySelector('.btn-copy-item')?.addEventListener('click', () => this.copyText(item.text, 'Teks disalin!'));
+        card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
+      } else {
+        const fileUrl = `/api/files/${encodeURIComponent(item.id)}`;
+        const downloadUrl = `${fileUrl}?download=1`;
+        const safeName = this.escapeHtml(item.name);
+        const isImg = item.category === 'image';
+        const isVid = item.category === 'video';
+        const isAud = item.category === 'audio';
+
+        const thumbHtml = isImg
+          ? `<img class="item-thumb" src="${fileUrl}" alt="${safeName}" loading="lazy">`
+          : `<div class="item-icon-box ${isVid ? 'previewable' : ''}">${this.getCategoryIcon(item.category)}</div>`;
+
+        card.innerHTML = `
+          <div class="item-row">
+            ${thumbHtml}
+            <div class="item-info">
+              <div class="item-title" title="${safeName}">${safeName}</div>
+              <div class="item-meta">
+                <span class="device-badge">${device}</span>
+                <span>${this.formatSize(item.size)}</span>
+                <span>•</span>
+                <span>${timeStr}</span>
+              </div>
+            </div>
+            <div class="item-actions">
+              ${(isImg || isVid) ? `<button type="button" class="icon-btn btn-preview-item" title="Pratinjau">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>` : ''}
+              <a class="icon-btn" href="${downloadUrl}" download="${safeName}" title="Unduh File">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </a>
+              <button type="button" class="icon-btn delete btn-delete-item" title="Hapus">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              </button>
+            </div>
+          </div>
+          ${isAud ? `<audio class="item-audio-player" controls preload="metadata" src="${fileUrl}"></audio>` : ''}
+        `;
+
+        if (isImg || isVid) {
+          card.querySelector('.item-thumb, .previewable')?.addEventListener('click', () => this.openPreview(item, fileUrl, downloadUrl));
+          card.querySelector('.btn-preview-item')?.addEventListener('click', () => this.openPreview(item, fileUrl, downloadUrl));
+        }
+        card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
+      }
+
+      frag.appendChild(card);
+    }
+
+    this.feedList.innerHTML = '';
+    this.feedList.appendChild(frag);
+  }
+
+  openPreview(item, fileUrl, downloadUrl) {
+    if (!this.previewModal || !this.previewBody) return;
+    this.previewTitle.textContent = item.name;
+    this.previewDownloadBtn.href = downloadUrl;
+    this.previewDownloadBtn.download = item.name;
+    this.previewBody.innerHTML = '';
+
+    if (item.category === 'image') {
+      const img = document.createElement('img');
+      img.src = fileUrl;
+      img.alt = item.name;
+      this.previewBody.appendChild(img);
+    } else if (item.category === 'video') {
+      const vid = document.createElement('video');
+      vid.src = fileUrl;
+      vid.controls = true;
+      vid.autoplay = true;
+      vid.playsInline = true;
+      this.previewBody.appendChild(vid);
+    }
+
+    this.previewModal.classList.remove('hidden');
+  }
+
+  closePreview() {
+    if (this.previewBody) this.previewBody.innerHTML = '';
+    this.previewModal?.classList.add('hidden');
+  }
+
+  getCategoryIcon(category) {
+    if (category === 'video') {
+      return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
+    }
+    if (category === 'audio') {
+      return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+    }
+    if (category === 'archive') {
+      return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  }
+
+  async copyText(text, successMsg = 'Disalin!') {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast(successMsg);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      this.showToast(successMsg);
+    }
+  }
+
+  showToast(message) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.className = 'toast';
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 2500);
+  }
+
+  formatSize(bytes = 0) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  formatTime(ts) {
+    try {
+      return new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  escapeHtml(str = '') {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+}
+
+class WallpaperStudio {
+  constructor(app) {
+    this.app = app;
+    this.STORAGE_KEY = 'mirave_drop_bg_cfg';
+    this.DB_NAME = 'mirave_drop_bg_db';
+    this.objectUrl = null;
+
+    this.cfg = this.loadConfig();
+    this.modal = document.getElementById('bg-studio-modal');
+    this.fileInput = document.getElementById('bg-file-input');
+    this.imgLayer = document.getElementById('bg-image-layer');
+    this.vidLayer = document.getElementById('bg-video-layer');
+
+    this.blurInput = document.getElementById('range-bg-blur');
+    this.brightInput = document.getElementById('range-bg-bright');
+    this.dimInput = document.getElementById('range-bg-dim');
+    this.parallaxToggle = document.getElementById('toggle-bg-3d');
+
+    this.bindEvents();
+    this.applyConfig();
+    this.restoreMedia();
+  }
+
+  loadConfig() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || '{}');
+      return {
+        blur: saved.blur ?? 12,
+        bright: saved.bright ?? 85,
+        dim: saved.dim ?? 45,
+        parallax: saved.parallax !== false
+      };
+    } catch {
+      return { blur: 12, bright: 85, dim: 45, parallax: true };
+    }
+  }
+
+  saveConfig() {
+    try {
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.cfg));
+    } catch {}
+  }
+
+  applyConfig() {
+    const root = document.documentElement;
+    root.style.setProperty('--bg-blur', `${this.cfg.blur}px`);
+    root.style.setProperty('--bg-bright', (this.cfg.bright / 100).toFixed(2));
+    root.style.setProperty('--bg-dim', (this.cfg.dim / 100).toFixed(2));
+
+    if (this.blurInput) this.blurInput.value = this.cfg.blur;
+    if (this.brightInput) this.brightInput.value = this.cfg.bright;
+    if (this.dimInput) this.dimInput.value = this.cfg.dim;
+    if (this.parallaxToggle) this.parallaxToggle.checked = this.cfg.parallax;
+
+    const setVal = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setVal('val-bg-blur', `${this.cfg.blur}px`);
+    setVal('val-bg-bright', `${this.cfg.bright}%`);
+    setVal('val-bg-dim', `${this.cfg.dim}%`);
+
+    if (!this.cfg.parallax) {
+      root.style.setProperty('--tilt-x', '0deg');
+      root.style.setProperty('--tilt-y', '0deg');
+    }
+  }
+
+  bindEvents() {
+    document.getElementById('btn-open-bg-studio')?.addEventListener('click', () => {
+      this.modal?.classList.remove('hidden');
+    });
+    document.getElementById('btn-close-bg-studio')?.addEventListener('click', () => {
+      this.modal?.classList.add('hidden');
+    });
+    this.modal?.addEventListener('click', (e) => {
+      if (e.target === this.modal) this.modal.classList.add('hidden');
+    });
+
+    document.getElementById('btn-upload-bg')?.addEventListener('click', () => {
+      this.fileInput?.click();
+    });
+
+    this.fileInput?.addEventListener('change', async () => {
+      const file = this.fileInput.files?.[0];
+      this.fileInput.value = '';
+      if (!file) return;
+      await this.saveMedia(file);
+      this.setMediaBlob(file, file.type);
+      this.app?.showToast('Wallpaper custom diterapkan!');
+    });
+
+    document.getElementById('btn-reset-bg')?.addEventListener('click', async () => {
+      await this.clearMedia();
+      this.clearMediaLayers();
+      this.app?.showToast('Kembali ke latar 3D default.');
+    });
+
+    this.blurInput?.addEventListener('input', () => {
+      this.cfg.blur = Number(this.blurInput.value);
+      this.applyConfig();
+      this.saveConfig();
+    });
+
+    this.brightInput?.addEventListener('input', () => {
+      this.cfg.bright = Number(this.brightInput.value);
+      this.applyConfig();
+      this.saveConfig();
+    });
+
+    this.dimInput?.addEventListener('input', () => {
+      this.cfg.dim = Number(this.dimInput.value);
+      this.applyConfig();
+      this.saveConfig();
+    });
+
+    this.parallaxToggle?.addEventListener('change', () => {
+      this.cfg.parallax = this.parallaxToggle.checked;
+      this.applyConfig();
+      this.saveConfig();
+    });
+
+    // Subtle 3D perspective tilt on pointer movement
+    window.addEventListener('pointermove', (e) => {
+      if (!this.cfg.parallax || window.innerWidth <= 768) return;
+      const nx = (e.clientX / window.innerWidth) - 0.5;
+      const ny = (e.clientY / window.innerHeight) - 0.5;
+      const root = document.documentElement;
+      root.style.setProperty('--tilt-y', `${(nx * 3.2).toFixed(2)}deg`);
+      root.style.setProperty('--tilt-x', `${(-ny * 2.6).toFixed(2)}deg`);
+    }, { passive: true });
+  }
+
+  openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(this.DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('wallpapers')) {
+          req.result.createObjectStore('wallpapers');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async saveMedia(blob) {
+    try {
+      const db = await this.openDB();
+      await new Promise((resolve) => {
+        const tx = db.transaction('wallpapers', 'readwrite');
+        tx.objectStore('wallpapers').put({ blob, type: blob.type }, 'active');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {}
+  }
+
+  async restoreMedia() {
+    try {
+      const db = await this.openDB();
+      const entry = await new Promise((resolve) => {
+        const tx = db.transaction('wallpapers', 'readonly');
+        const req = tx.objectStore('wallpapers').get('active');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+      if (entry && entry.blob) {
+        this.setMediaBlob(entry.blob, entry.type || entry.blob.type);
+      }
+    } catch {}
+  }
+
+  async clearMedia() {
+    try {
+      const db = await this.openDB();
+      await new Promise((resolve) => {
+        const tx = db.transaction('wallpapers', 'readwrite');
+        tx.objectStore('wallpapers').delete('active');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {}
+  }
+
+  clearMediaLayers() {
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
+    this.imgLayer?.classList.add('hidden');
+    if (this.imgLayer) this.imgLayer.removeAttribute('src');
+    this.vidLayer?.classList.add('hidden');
+    if (this.vidLayer) {
+      this.vidLayer.pause();
+      this.vidLayer.removeAttribute('src');
+      this.vidLayer.load();
+    }
+  }
+
+  setMediaBlob(blob, mime = '') {
+    this.clearMediaLayers();
+    this.objectUrl = URL.createObjectURL(blob);
+    if (mime.startsWith('video/')) {
+      if (this.vidLayer) {
+        this.vidLayer.src = this.objectUrl;
+        this.vidLayer.classList.remove('hidden');
+        this.vidLayer.play().catch(() => {});
+      }
+    } else {
+      if (this.imgLayer) {
+        this.imgLayer.src = this.objectUrl;
+        this.imgLayer.classList.remove('hidden');
+      }
+    }
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  window.miraveDrop = new MiraveDropApp();
+  window.wallpaperStudio = new WallpaperStudio(window.miraveDrop);
+});

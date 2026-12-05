@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0a0c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Mirave Drop</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/mirave-drop-logo.svg">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- 3D Depth & Custom Wallpaper Background Stage -->
+  <div class="bg-stage" id="bg-stage" aria-hidden="true">
+    <div class="bg-3d-plane" id="bg-3d-plane">
+      <div class="bg-grid-layer"></div>
+      <img class="bg-media hidden" id="bg-image-layer" alt="">
+      <video class="bg-media hidden" id="bg-video-layer" autoplay loop muted playsinline></video>
+    </div>
+    <div class="bg-scrim" id="bg-scrim"></div>
+  </div>
+
+  <!-- Full-window Drag Overlay -->
+  <div class="drag-overlay hidden" id="drag-overlay" aria-hidden="true">
+    <div class="drag-overlay-box">
+      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <span>Lepas file di mana saja untuk mengirim</span>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="icons/mirave-drop-logo.svg" alt="Mirave Drop" class="brand-logo">
+        <div class="brand-title-wrap">
+          <h1>Mirave Drop</h1>
+          <button type="button" class="lan-pill" id="btn-copy-lan-top" title="Salin alamat LAN untuk dibuka di HP">
+            <span id="lan-url-top">localhost:3030</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" class="status-pill" id="status-pill" title="Lihat daftar perangkat yang terhubung">
+          <span class="status-dot"></span>
+          <span id="client-count-text">Menghubungkan...</span>
+        </button>
+        <button type="button" class="btn-outline btn-icon-label" id="btn-open-bg-studio" title="Atur Background 3D & Wallpaper Custom">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <polyline points="21 15 16 10 5 21"/>
+          </svg>
+          <span>Latar 3D</span>
+        </button>
+        <button type="button" class="btn-outline btn-icon-label" id="btn-show-qr" title="Hubungkan HP via QR Code">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h3"/>
+          </svg>
+          <span>Hubungkan HP</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <main class="workspace">
+      <!-- Left Rail: Composer + QR -->
+      <aside class="rail">
+        <section class="surface composer-card">
+          <input type="file" id="file-input" multiple hidden>
+
+          <!-- Dropzone -->
+          <div class="dropzone" id="dropzone" role="button" tabindex="0">
+            <div class="dropzone-head">
+              <div class="dropzone-icon">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
+              <div class="dropzone-text">
+                <strong>Kirim File & Media</strong>
+                <span>Tanpa kompresi • Maks 2 GB/file</span>
+              </div>
+            </div>
+            <div class="dropzone-actions">
+              <button type="button" class="btn-solid btn-full" id="btn-pick-files">Pilih File dari Perangkat</button>
+              <span class="dropzone-hint">Atau seret file / tekan <kbd>Ctrl+V</kbd> untuk tempel gambar</span>
+            </div>
+          </div>
+
+          <!-- Upload Progress -->
+          <div class="upload-progress-wrap hidden" id="upload-progress-wrap">
+            <div class="upload-progress-meta">
+              <span id="upload-status-label">Mengunggah...</span>
+              <span id="upload-pct-label">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="upload-progress-fill"></div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Quick Text / Link Drop -->
+          <div class="text-composer">
+            <div class="section-label">
+              <span>Kirim Teks / Tautan</span>
+              <kbd>Ctrl+Enter</kbd>
+            </div>
+            <textarea id="text-input" rows="3" placeholder="Tempel link, catatan, atau snippet kode..."></textarea>
+            <div class="text-actions">
+              <button type="button" class="btn-outline btn-sm" id="btn-paste-send">Tempel & Kirim</button>
+              <button type="button" class="btn-solid btn-sm" id="btn-send-text">Kirim Teks</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Desktop QR Connect -->
+        <section class="surface qr-card" id="qr-card-desktop">
+          <div class="qr-frame" id="qr-inline-box"></div>
+          <div class="qr-info">
+            <strong>Buka di HP</strong>
+            <p>Scan QR dengan kamera HP pada Wi-Fi yang sama.</p>
+            <button type="button" class="url-chip" id="btn-copy-lan-url" title="Salin alamat LAN">
+              <span id="lan-url-text">http://...</span>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main Feed -->
+      <section class="feed-stage">
+        <div class="feed-toolbar">
+          <div class="segmented" id="filter-chips" role="tablist">
+            <button type="button" class="chip active" data-filter="all">Semua <span class="chip-count" id="count-all">0</span></button>
+            <button type="button" class="chip" data-filter="media">Media <span class="chip-count" id="count-media">0</span></button>
+            <button type="button" class="chip" data-filter="files">File <span class="chip-count" id="count-files">0</span></button>
+            <button type="button" class="chip" data-filter="text">Teks <span class="chip-count" id="count-text">0</span></button>
+          </div>
+
+          <div class="feed-tools-right">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="search" id="search-input" placeholder="Cari...">
+            </div>
+            <button type="button" class="btn-ghost-danger" id="btn-clear-all" title="Hapus semua kiriman">Bersihkan</button>
+          </div>
+        </div>
+
+        <div class="feed-list" id="feed-list">
+          <div class="empty-state" id="empty-state">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4"/>
+                <path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+              </svg>
+            </div>
+            <p>Belum ada kiriman</p>
+            <span>Kirim file, foto, video, atau teks dari HP atau PC — semuanya langsung tersinkron di sini.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 3D & Custom Wallpaper Studio Modal -->
+  <div class="modal-backdrop hidden" id="bg-studio-modal">
+    <div class="modal-card studio-card">
+      <button type="button" class="modal-close" id="btn-close-bg-studio" aria-label="Tutup">&times;</button>
+      <h3>Studio Latar 3D & Wallpaper</h3>
+      <p class="modal-sub">Gunakan latar 3D interaktif atau unggah foto/video wallpaper pilihan Anda.</p>
+
+      <input type="file" id="bg-file-input" accept="image/*,video/mp4,video/webm" hidden>
+
+      <div class="studio-actions">
+        <button type="button" class="btn-solid btn-full" id="btn-upload-bg">Unggah Foto / Video Wallpaper</button>
+        <button type="button" class="btn-outline btn-full" id="btn-reset-bg">Gunakan Latar 3D Default</button>
+      </div>
+
+      <div class="studio-controls">
+        <label class="slider-row">
+          <div class="slider-head">
+            <span>Blur Latar</span>
+            <span id="val-bg-blur">12px</span>
+          </div>
+          <input type="range" id="range-bg-blur" min="0" max="40" value="12">
+        </label>
+
+        <label class="slider-row">
+          <div class="slider-head">
+            <span>Kecerahan</span>
+            <span id="val-bg-bright">85%</span>
+          </div>
+          <input type="range" id="range-bg-bright" min="35" max="130" value="85">
+        </label>
+
+        <label class="slider-row">
+          <div class="slider-head">
+            <span>Gelapkan Overlay</span>
+            <span id="val-bg-dim">45%</span>
+          </div>
+          <input type="range" id="range-bg-dim" min="10" max="90" value="45">
+        </label>
+
+        <label class="toggle-row">
+          <span>Efek Kedalaman 3D Parallax</span>
+          <input type="checkbox" id="toggle-bg-3d" checked>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connected Devices Modal -->
+  <div class="modal-backdrop hidden" id="devices-modal">
+    <div class="modal-card devices-modal-card">
+      <button type="button" class="modal-close" id="btn-close-devices" aria-label="Tutup">&times;</button>
+      <h3>Perangkat Terhubung</h3>
+      <p class="modal-sub">Daftar perangkat yang sedang membuka Mirave Drop secara real-time.</p>
+      <div class="device-rename-row">
+        <input type="text" id="device-name-input" maxlength="32" placeholder="Nama perangkat ini (opsional)...">
+        <button type="button" class="btn-solid btn-sm" id="btn-save-device-name">Simpan</button>
+      </div>
+      <div class="devices-list" id="devices-list"></div>
+    </div>
+  </div>
+
+  <!-- QR Modal -->
+  <div class="modal-backdrop hidden" id="qr-modal">
+    <div class="modal-card">
+      <button type="button" class="modal-close" id="btn-close-qr" aria-label="Tutup">&times;</button>
+      <h3>Hubungkan HP</h3>
+      <p class="modal-sub">Scan QR Code ini menggunakan kamera HP (pastikan terhubung ke Wi-Fi yang sama).</p>
+      <div class="qr-frame qr-frame-lg" id="qr-modal-box"></div>
+      <button type="button" class="url-chip url-chip-center" id="btn-copy-lan-modal">
+        <span id="lan-url-modal-text">http://...</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Media Preview Lightbox -->
+  <div class="modal-backdrop hidden" id="preview-modal">
+    <div class="preview-dialog">
+      <div class="preview-header">
+        <span id="preview-title">Preview</span>
+        <div class="preview-actions">
+          <a id="preview-download-btn" class="btn-solid btn-sm" download>Unduh</a>
+          <button type="button" class="modal-close static" id="btn-close-preview" aria-label="Tutup">&times;</button>
+        </div>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
