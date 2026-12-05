@@ -1,16 +1,16 @@
-# 📡 Mirave Drop
+# Mirave Drop
 
-Transfer file, foto, video, dan clipboard instan antara **HP & PC (Linux, macOS, Windows)** dalam satu jaringan Wi-Fi lokal tanpa batas, tanpa kabel, dan tanpa kompresi.
+Instant local Wi-Fi file, photo, video, and clipboard transfer between mobile devices and PCs (Linux, macOS, and Windows) with zero compression and no file-size cap.
 
-## ✨ Fitur Utama
-- **Transfer Tanpa Kompresi (Hingga 2 GB/file)** — Kirim foto, video, APK, ZIP, dan dokumen dengan kualitas asli.
-- **QR Code Instan & Deteksi LAN Otomatis** — Scan QR dari kamera HP untuk langsung terhubung ke PC (otomatis memprioritaskan IP Wi-Fi/Ethernet fisik di Linux, macOS, dan Windows).
-- **Sinkronisasi Real-Time (SSE)** — Kiriman baru, status hapus, dan daftar perangkat yang sedang online langsung tersinkron di semua layar.
-- **Daftar & Nama Perangkat** — Lihat perangkat apa saja yang terhubung (OS, model Android, browser, IP LAN) serta ubah nama perangkat secara custom.
-- **Clipboard & Teks Instan** — Kirim tautan atau catatan teks dengan `Ctrl+Enter`, atau tekan `Ctrl+V` di mana saja untuk langsung mengirim gambar/teks dari clipboard.
-- **Studio Latar 3D & Wallpaper Custom** — Latar perspektif 3D interaktif atau unggah foto/video wallpaper (`.mp4`/`.webm`) yang tersimpan di IndexedDB lengkap dengan pengatur Blur, Kecerahan, Overlay, dan 3D Parallax.
+## Key Features
+- **Uncompressed File Transfer (Up to 2 GB/file)** — Send photos, videos, APKs, archives, and documents at original quality with real-time upload progress (`MB / Total • %`).
+- **Instant QR Connect & Smart LAN Detection** — Scan the QR code from your phone camera to connect immediately; automatically filters out virtual network adapters (`WSL`, `vEthernet`, `Docker`, `utun`) on Linux, macOS, and Windows.
+- **Real-Time Sync (SSE)** — New transfers, deletions, and online device status sync instantaneously across all connected screens without refreshing.
+- **Connected Devices List & Custom Names** — View all active devices (OS, Android model, browser, LAN IP, connection time) and set a custom name per device.
+- **Instant Clipboard & Link Sharing** — Send text or links with `Ctrl+Enter`, or press `Ctrl+V` anywhere on the page to upload pasted screenshots or text directly.
+- **3D Depth & Custom Wallpaper Studio** — Interactive 3D perspective background with frosted-glass panels, or upload your own image/video wallpaper (`.mp4`/`.webm`) stored in IndexedDB with Blur, Brightness, Overlay, and 3D Parallax controls.
 
-## 🚀 Cara Menjalankan
+## Getting Started
 
 ### Linux & macOS
 ```bash
@@ -18,6 +18,6 @@ Transfer file, foto, video, dan clipboard instan antara **HP & PC (Linux, macOS,
 ```
 
 ### Windows
-Klik dua kali `start.bat` (otomatis mengecek Node.js, menginstall dependensi, dan membuka browser di `http://localhost:3030`).
+Double-click `start.bat` (automatically checks Node.js, installs dependencies, and opens `http://localhost:3030` in your browser).
 
-> ⚡ Membutuhkan **Node.js >= 18**. Jika HP tidak dapat terhubung, pastikan port `3030` diizinkan di firewall (`sudo ufw allow 3030/tcp` di Linux, atau izinkan Node.js di Windows Defender Firewall).
+> Requires **Node.js >= 18**. If your phone cannot reach the LAN URL, allow port `3030` through your firewall (`sudo ufw allow 3030/tcp` on Linux, or allow Node.js in Windows Defender Firewall).
