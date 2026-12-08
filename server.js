@@ -8,16 +8,115 @@ const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3030;
+const MIRAVE_PIN = (process.env.MIRAVE_PIN || '').trim();
 
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'items.json');
+const MAX_ITEMS = 500;
+const MAX_SSE_CLIENTS = 50;
+const MAX_TEXT_LENGTH = 500_000;
+const ITEM_ID_RE = /^[a-f0-9]{16}$/;
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-app.use(express.json({ limit: '5mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.disable('x-powered-by');
+
+// Security headers (CSP, clickjacking, MIME sniffing, referrer, permissions)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  );
+  next();
+});
+
+// Strict origin / CSRF protection for local & LAN usage
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
+    const extra = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+    return extra.includes(origin);
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: 'Origin tidak diizinkan' });
+  }
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Device-Name, X-Mirave-Pin');
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (fetchSite === 'cross-site' && !origin) {
+      return res.status(403).json({ error: 'Cross-site request ditolak' });
+    }
+  }
+  next();
+});
+
+// Sliding-window rate limiter
+const rateBuckets = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets.entries()) {
+    if (now > b.resetAt) rateBuckets.delete(k);
+  }
+}, 60_000).unref();
+
+function rateLimit(maxReqs, windowMs) {
+  return (req, res, next) => {
+    const ip = getClientIp(req);
+    const key = `${ip}:${req.baseUrl}${req.path}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > maxReqs) {
+      return res.status(429).json({ error: 'Terlalu banyak permintaan, coba lagi sebentar.' });
+    }
+    next();
+  };
+}
+
+// Optional PIN protection when MIRAVE_PIN env var is configured
+function checkPin(req, res, next) {
+  if (!MIRAVE_PIN) return next();
+  const provided = (req.headers['x-mirave-pin'] || req.query?.pin || '').toString();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(MIRAVE_PIN);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'PIN akses tidak valid atau diperlukan' });
+  }
+  next();
+}
+
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny' }));
+app.use('/api', rateLimit(240, 60_000), checkPin);
 
 // ----------------------------------------------------
 // Persistence (items.json)
@@ -42,10 +141,18 @@ function loadItems() {
 
 function saveItems() {
   try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(items, null, 2), 'utf8');
+    const tmpFile = `${DATA_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(items, null, 2), 'utf8');
+    fs.renameSync(tmpFile, DATA_FILE);
   } catch (err) {
     console.error('Failed to save items.json:', err.message);
   }
+}
+
+function toPublicItem(it) {
+  if (!it) return null;
+  const { storedName, ...pub } = it;
+  return pub;
 }
 
 loadItems();
@@ -207,6 +314,9 @@ app.get('/api/info', async (_req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
+  if (sseClients.size >= MAX_SSE_CLIENTS) {
+    return res.status(503).json({ error: 'Terlalu banyak koneksi aktif' });
+  }
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -244,10 +354,10 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/items', (_req, res) => {
-  res.json({ items });
+  res.json({ items: items.map(toPublicItem) });
 });
 
-app.post('/api/upload', upload.array('files', 50), (req, res) => {
+app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, res) => {
   const uploaded = req.files || [];
   if (uploaded.length === 0) {
     return res.status(400).json({ error: 'Tidak ada file yang diunggah' });
@@ -270,7 +380,17 @@ app.post('/api/upload', upload.array('files', 50), (req, res) => {
       createdAt: Date.now()
     };
     items.unshift(entry);
-    added.push(entry);
+    added.push(toPublicItem(entry));
+  }
+
+  if (items.length > MAX_ITEMS) {
+    const removed = items.splice(MAX_ITEMS);
+    for (const old of removed) {
+      if (old.type === 'file' && old.storedName) {
+        const oldPath = path.join(UPLOAD_DIR, path.basename(old.storedName));
+        try { if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath); } catch {}
+      }
+    }
   }
 
   saveItems();
@@ -278,10 +398,13 @@ app.post('/api/upload', upload.array('files', 50), (req, res) => {
   res.json({ ok: true, items: added });
 });
 
-app.post('/api/text', (req, res) => {
+app.post('/api/text', rateLimit(60, 60_000), (req, res) => {
   const rawText = (req.body?.text || '').toString().trim();
   if (!rawText) {
     return res.status(400).json({ error: 'Teks tidak boleh kosong' });
+  }
+  if (rawText.length > MAX_TEXT_LENGTH) {
+    return res.status(413).json({ error: 'Teks terlalu panjang (maks 500 KB)' });
   }
 
   const isUrl = /^https?:\/\/[^\s]+$/i.test(rawText);
@@ -295,31 +418,70 @@ app.post('/api/text', (req, res) => {
   };
 
   items.unshift(entry);
+  if (items.length > MAX_ITEMS) {
+    items.length = MAX_ITEMS;
+  }
   saveItems();
-  broadcast('items_added', { items: [entry] });
-  res.json({ ok: true, item: entry });
+  const pubEntry = toPublicItem(entry);
+  broadcast('items_added', { items: [pubEntry] });
+  res.json({ ok: true, item: pubEntry });
 });
 
+// Only safe raster/media/pdf types can be previewed inline; HTML/SVG/scripts are forced as download
+const SAFE_INLINE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'audio/flac',
+  'audio/aac',
+  'audio/webm',
+  'audio/opus',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/quicktime',
+  'application/pdf'
+]);
+
 app.get('/api/files/:id', (req, res) => {
+  if (!ITEM_ID_RE.test(req.params.id || '')) {
+    return res.status(400).json({ error: 'ID file tidak valid' });
+  }
   const entry = items.find(it => it.id === req.params.id && it.type === 'file');
   if (!entry) {
     return res.status(404).json({ error: 'File tidak ditemukan' });
   }
 
-  const filePath = path.join(UPLOAD_DIR, path.basename(entry.storedName));
-  if (!fs.existsSync(filePath)) {
+  const filePath = path.resolve(UPLOAD_DIR, path.basename(entry.storedName));
+  if (!filePath.startsWith(UPLOAD_DIR + path.sep) || !fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'File sudah tidak ada di disk' });
   }
 
-  if (req.query.download === '1') {
+  const mimeLower = (entry.mimeType || '').toLowerCase().split(';')[0].trim();
+  const safeInline = SAFE_INLINE_MIMES.has(mimeLower);
+
+  if (req.query.download === '1' || !safeInline) {
+    res.setHeader('Content-Security-Policy', 'sandbox');
     return res.download(filePath, entry.name);
   }
 
-  res.setHeader('Content-Type', entry.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'");
+  res.setHeader('Content-Type', mimeLower);
   res.sendFile(filePath);
 });
 
 app.delete('/api/items/:id', (req, res) => {
+  if (!ITEM_ID_RE.test(req.params.id || '')) {
+    return res.status(400).json({ error: 'ID item tidak valid' });
+  }
   const idx = items.findIndex(it => it.id === req.params.id);
   if (idx === -1) {
     return res.status(404).json({ error: 'Item tidak ditemukan' });
@@ -327,8 +489,8 @@ app.delete('/api/items/:id', (req, res) => {
 
   const [removed] = items.splice(idx, 1);
   if (removed.type === 'file' && removed.storedName) {
-    const filePath = path.join(UPLOAD_DIR, path.basename(removed.storedName));
-    if (fs.existsSync(filePath)) {
+    const filePath = path.resolve(UPLOAD_DIR, path.basename(removed.storedName));
+    if (filePath.startsWith(UPLOAD_DIR + path.sep) && fs.existsSync(filePath)) {
       try { fs.unlinkSync(filePath); } catch {}
     }
   }
@@ -351,6 +513,18 @@ app.delete('/api/items', (_req, res) => {
   saveItems();
   broadcast('items_cleared', {});
   res.json({ ok: true });
+});
+
+// Global error handler (prevent stack trace / internal path leaks)
+app.use((err, _req, res, _next) => {
+  console.error('Server error:', err.message);
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'Ukuran file melebihi batas maksimal 2 GB' });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Format JSON tidak valid' });
+  }
+  res.status(err.status || 500).json({ error: 'Terjadi kesalahan pada server' });
 });
 
 // ----------------------------------------------------

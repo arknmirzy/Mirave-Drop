@@ -243,7 +243,7 @@ class MiraveDropApp {
         if (this.lanUrlTop) this.lanUrlTop.textContent = `${data.lanIp}:${data.port}`;
         if (this.lanUrlModalText) this.lanUrlModalText.textContent = data.lanUrl;
       }
-      if (data.qrSvg) {
+      if (data.qrSvg && typeof data.qrSvg === 'string' && data.qrSvg.trim().startsWith('<svg') && !/<script|on\w+\s*=/i.test(data.qrSvg)) {
         if (this.qrInlineBox) this.qrInlineBox.innerHTML = data.qrSvg;
         if (this.qrModalBox) this.qrModalBox.innerHTML = data.qrSvg;
       }
@@ -538,24 +538,25 @@ class MiraveDropApp {
 
       if (item.type === 'text') {
         const safeText = this.escapeHtml(item.text);
+        const safeHref = (item.isUrl && /^https?:\/\//i.test(item.text || '')) ? this.escapeHtml(item.text) : '';
         card.innerHTML = `
           <div class="item-row">
             <div class="item-icon-box">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-                ${item.isUrl
+                ${safeHref
                   ? '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
                   : '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>'}
               </svg>
             </div>
             <div class="item-info">
-              <div class="item-title">${item.isUrl ? 'Tautan' : 'Catatan Teks'}</div>
+              <div class="item-title">${safeHref ? 'Tautan' : 'Catatan Teks'}</div>
               <div class="item-meta">
                 <span class="device-badge">${device}</span>
                 <span>${timeStr}</span>
               </div>
             </div>
             <div class="item-actions">
-              ${item.isUrl ? `<a class="icon-btn" href="${this.escapeHtml(item.text)}" target="_blank" rel="noopener noreferrer" title="Buka Link">
+              ${safeHref ? `<a class="icon-btn" href="${safeHref}" target="_blank" rel="noopener noreferrer" title="Buka Link">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               </a>` : ''}
               <button type="button" class="icon-btn btn-copy-item" title="Salin Teks">
