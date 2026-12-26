@@ -225,7 +225,9 @@ function detectBrowser(req) {
 }
 
 function getClientIp(req) {
-  const raw = (req.ip || req.socket?.remoteAddress || '').toString();
+  const fwd = IS_VERCEL ? (req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || '') : '';
+  const firstFwd = typeof fwd === 'string' ? fwd.split(',')[0].trim() : '';
+  const raw = (firstFwd || req.ip || req.socket?.remoteAddress || '').toString();
   const clean = raw.replace(/^::ffff:/, '');
   return clean === '::1' ? '127.0.0.1' : (clean || 'LAN');
 }
