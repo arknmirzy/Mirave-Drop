@@ -40,11 +40,13 @@ app.use((_req, res, next) => {
 });
 
 // Strict origin / CSRF protection for local & LAN usage
-function isAllowedOrigin(origin) {
+function isAllowedOrigin(origin, req) {
   if (!origin) return true;
   try {
     const u = new URL(origin);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const reqHost = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').toString().split(',')[0].trim().toLowerCase();
+    if (reqHost && u.host.toLowerCase() === reqHost) return true;
     const h = u.hostname;
     if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
     if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
@@ -57,8 +59,8 @@ function isAllowedOrigin(origin) {
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && !isAllowedOrigin(origin)) {
-    return res.status(403).json({ error: 'Origin tidak diizinkan' });
+  if (origin && !isAllowedOrigin(origin, req)) {
+    return res.status(403).json({ error: 'Origin not allowed' });
   }
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
