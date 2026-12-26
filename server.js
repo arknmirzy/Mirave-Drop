@@ -10,8 +10,9 @@ const app = express();
 const PORT = process.env.PORT || 3030;
 const MIRAVE_PIN = (process.env.MIRAVE_PIN || '').trim();
 
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
-const DATA_DIR = path.join(__dirname, 'data');
+const IS_VERCEL = process.env.VERCEL === '1';
+const UPLOAD_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'mirave-drop-uploads') : path.join(__dirname, 'uploads');
+const DATA_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'mirave-drop-data') : path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'items.json');
 const MAX_ITEMS = 500;
 const MAX_SSE_CLIENTS = 50;
@@ -530,14 +531,18 @@ app.use((err, _req, res, _next) => {
 // ----------------------------------------------------
 // Start Server
 // ----------------------------------------------------
-app.listen(PORT, '0.0.0.0', () => {
-  const lanIp = getLanIp();
-  console.log('');
-  console.log('======================================================');
-  console.log('  MIRAVE DROP - INSTANT LAN FILE & CLIPBOARD TRANSFER ');
-  console.log('======================================================');
-  console.log(`  Desktop (PC):  http://localhost:${PORT}`);
-  console.log(`  Mobile (HP):   http://${lanIp}:${PORT}`);
-  console.log('======================================================');
-  console.log('');
-});
+if (!IS_VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    const lanIp = getLanIp();
+    console.log('');
+    console.log('======================================================');
+    console.log('  MIRAVE DROP - INSTANT LAN FILE & CLIPBOARD TRANSFER ');
+    console.log('======================================================');
+    console.log(`  Desktop (PC):  http://localhost:${PORT}`);
+    console.log(`  Mobile (HP):   http://${lanIp}:${PORT}`);
+    console.log('======================================================');
+    console.log('');
+  });
+}
+
+module.exports = app;
