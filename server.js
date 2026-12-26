@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { isIP } = require('net');
 
 const app = express();
 const PORT = process.env.PORT || 3030;
@@ -39,40 +40,51 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Strict origin / CSRF protection for local & LAN usage
+// Hanya terima alamat yang memang milik mesin ini (mencegah DNS rebinding)
+function hostAllowed(req) {
+  if (IS_VERCEL) return true;
+  try {
+    const h = new URL(`http://${req.headers.host || ""}`).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (h === "localhost" || isIP(h) || h.endsWith(".local") || h === os.hostname().toLowerCase()) return true;
+    return (process.env.ALLOWED_HOSTS || "").split(",").map((s) => s.trim().toLowerCase()).includes(h);
+  } catch {
+    return false;
+  }
+}
+
+// Origin harus sama persis dengan alamat server, kecuali didaftarkan di CORS_ORIGINS
 function isAllowedOrigin(origin, req) {
   if (!origin) return true;
+  const extra = (process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (extra.includes(origin)) return true;
   try {
     const u = new URL(origin);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const reqHost = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').toString().split(',')[0].trim().toLowerCase();
-    if (reqHost && u.host.toLowerCase() === reqHost) return true;
-    const h = u.hostname;
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
-    const extra = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
-    return extra.includes(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const reqHost = String((IS_VERCEL && req.headers["x-forwarded-host"]) || req.headers.host || "")
+      .split(",")[0].trim().toLowerCase();
+    return u.host.toLowerCase() === reqHost;
   } catch {
     return false;
   }
 }
 
 app.use((req, res, next) => {
+  if (!hostAllowed(req)) return res.status(403).json({ error: "Host tidak diizinkan." });
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin, req)) {
-    return res.status(403).json({ error: 'Origin not allowed' });
+    return res.status(403).json({ error: "Origin not allowed." });
   }
   if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Device-Name, X-Mirave-Pin');
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Device-Name, X-Mirave-Pin");
   }
-  if (req.method === 'OPTIONS') return res.status(204).end();
-  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
-    const fetchSite = req.headers['sec-fetch-site'];
-    if (fetchSite === 'cross-site' && !origin) {
-      return res.status(403).json({ error: 'Cross-site request ditolak' });
+  if (req.method === "OPTIONS") return res.status(204).end();
+  if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
+    const fetchSite = req.headers["sec-fetch-site"];
+    if (fetchSite === "cross-site" && !origin) {
+      return res.status(403).json({ error: "Cross-site request ditolak." });
     }
   }
   next();
@@ -87,10 +99,12 @@ setInterval(() => {
   }
 }, 60_000).unref();
 
+let limiterCount = 0;
 function rateLimit(maxReqs, windowMs) {
+  const limiterId = ++limiterCount; // satu ember per pembatas, bukan per alamat URL
   return (req, res, next) => {
     const ip = getClientIp(req);
-    const key = `${ip}:${req.baseUrl}${req.path}`;
+    const key = `${ip}:${limiterId}`;
     const now = Date.now();
     let bucket = rateBuckets.get(key);
     if (!bucket || now > bucket.resetAt) {
@@ -105,21 +119,78 @@ function rateLimit(maxReqs, windowMs) {
   };
 }
 
-// Optional PIN protection when MIRAVE_PIN env var is configured
+// PIN opsional (MIRAVE_PIN). Browser memakai cookie sesi; skrip bisa memakai header X-Mirave-Pin.
+const SESSION_COOKIE = "mirave_drop_session";
+const sessionToken = MIRAVE_PIN ? crypto.createHmac("sha256", MIRAVE_PIN).update(SESSION_COOKIE).digest("hex") : "";
+const pinFailures = new Map(); // ip -> { count, resetAt }
+
+function safeEqual(x, y) {
+  const a = Buffer.from(String(x));
+  const b = Buffer.from(String(y));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function hasSession(req) {
+  const found = String(req.headers.cookie || "").split(";").map((c) => c.trim()).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  return Boolean(found) && safeEqual(found.slice(SESSION_COOKIE.length + 1), sessionToken);
+}
+
+// Maksimal 10 PIN salah per 10 menit untuk tiap alamat IP
+function tryPin(req, pin) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  let f = pinFailures.get(ip);
+  if (!f || now > f.resetAt) f = { count: 0, resetAt: now + 10 * 60_000 };
+  if (f.count >= 10) return 429;
+  if (safeEqual(pin, MIRAVE_PIN)) return 200;
+  f.count += 1;
+  if (pinFailures.size > 5000) pinFailures.clear();
+  pinFailures.set(ip, f);
+  return 401;
+}
+
 function checkPin(req, res, next) {
-  if (!MIRAVE_PIN) return next();
-  const provided = (req.headers['x-mirave-pin'] || req.query?.pin || '').toString();
-  const a = Buffer.from(provided);
-  const b = Buffer.from(MIRAVE_PIN);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return res.status(401).json({ error: 'PIN akses tidak valid atau diperlukan' });
-  }
-  next();
+  if (!MIRAVE_PIN || hasSession(req)) return next();
+  const header = req.headers["x-mirave-pin"];
+  const status = header ? tryPin(req, header) : 401;
+  if (status === 200) return next();
+  res.status(status).json({ error: "PIN akses tidak valid atau diperlukan." });
 }
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny' }));
-app.use('/api', rateLimit(240, 60_000), checkPin);
+app.get("/api/session", (req, res) => {
+  res.json({ required: Boolean(MIRAVE_PIN), ok: !MIRAVE_PIN || hasSession(req) });
+});
+app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
+  if (!MIRAVE_PIN) return res.json({ ok: true });
+  const status = tryPin(req, String(req.body?.pin ?? ""));
+  if (status !== 200) return res.status(status).json({ error: "PIN salah." });
+  const secure = IS_VERCEL ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200${secure}`);
+  res.json({ ok: true });
+});
+app.use('/api', rateLimit(900, 60_000), checkPin);
+
+// Batas total ruang disk agar upload tidak bisa memenuhi penyimpanan
+const MAX_DISK_BYTES = (Number(process.env.MIRAVE_MAX_DISK_GB) || 10) * 1024 ** 3;
+
+function diskUsed() {
+  let total = 0;
+  for (const dir of [UPLOAD_DIR]) {
+    try {
+      for (const name of fs.readdirSync(dir)) total += fs.statSync(path.join(dir, name)).size;
+    } catch {}
+  }
+  return total;
+}
+
+function checkDisk(req, res, next) {
+  if (diskUsed() + (Number(req.headers["content-length"]) || 0) > MAX_DISK_BYTES) {
+    return res.status(413).json({ error: "Penyimpanan penuh. Hapus file lama dulu." });
+  }
+  next();
+}
 
 // ----------------------------------------------------
 // Persistence (items.json)
@@ -420,7 +491,7 @@ app.get('/api/items', (req, res) => {
   res.json({ items: roomItems });
 });
 
-app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, res) => {
+app.post('/api/upload', rateLimit(40, 60_000), checkDisk, upload.array('files', 50), (req, res) => {
   const uploaded = req.files || [];
   if (uploaded.length === 0) {
     return res.status(400).json({ error: 'Tidak ada file yang diunggah' });
