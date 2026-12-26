@@ -312,6 +312,7 @@ function getFileCategory(mime = '', filename = '') {
 // API Endpoints
 // ----------------------------------------------------
 app.get('/api/info', async (req, res) => {
+  loadItems();
   const roomId = getRoomId(req);
   const lanIp = getLanIp();
   const host = req.headers.host || '';
@@ -425,6 +426,7 @@ app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, 
     return res.status(400).json({ error: 'Tidak ada file yang diunggah' });
   }
 
+  loadItems();
   const roomId = getRoomId(req);
   const device = detectDevice(req);
   const added = [];
@@ -471,6 +473,7 @@ app.post('/api/text', rateLimit(60, 60_000), (req, res) => {
     return res.status(413).json({ error: 'Teks terlalu panjang (maks 500 KB)' });
   }
 
+  loadItems();
   const roomId = getRoomId(req);
   const isUrl = /^https?:\/\/[^\s]+$/i.test(rawText);
   const entry = {
@@ -517,10 +520,33 @@ const SAFE_INLINE_MIMES = new Set([
   'application/pdf'
 ]);
 
+const EXT_MIME_MAP = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.pdf': 'application/pdf'
+};
+
 app.get('/api/files/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
     return res.status(400).json({ error: 'ID file tidak valid' });
   }
+  loadItems();
   const roomId = getRoomId(req);
   const entry = items.find(it => it.id === req.params.id && it.type === 'file' && (it.roomId || 'lan') === roomId);
   if (!entry) {
@@ -532,7 +558,9 @@ app.get('/api/files/:id', (req, res) => {
     return res.status(404).json({ error: 'File sudah tidak ada di disk' });
   }
 
-  const mimeLower = (entry.mimeType || '').toLowerCase().split(';')[0].trim();
+  const rawMime = (entry.mimeType || '').toLowerCase().split(';')[0].trim();
+  const extMime = EXT_MIME_MAP[path.extname(entry.name || '').toLowerCase()] || '';
+  const mimeLower = (SAFE_INLINE_MIMES.has(rawMime) ? rawMime : extMime) || rawMime || 'application/octet-stream';
   const safeInline = SAFE_INLINE_MIMES.has(mimeLower);
 
   if (req.query.download === '1' || !safeInline) {
@@ -540,6 +568,7 @@ app.get('/api/files/:id', (req, res) => {
     return res.download(filePath, entry.name);
   }
 
+  res.setHeader('Cache-Control', 'public, max-age=3600');
   res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'");
   res.setHeader('Content-Type', mimeLower);
   res.sendFile(filePath);
@@ -549,6 +578,7 @@ app.delete('/api/items/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
     return res.status(400).json({ error: 'ID item tidak valid' });
   }
+  loadItems();
   const roomId = getRoomId(req);
   const idx = items.findIndex(it => it.id === req.params.id && (it.roomId || 'lan') === roomId);
   if (idx === -1) {
@@ -569,6 +599,7 @@ app.delete('/api/items/:id', (req, res) => {
 });
 
 app.delete('/api/items', (req, res) => {
+  loadItems();
   const roomId = getRoomId(req);
   const remaining = [];
   for (const it of items) {

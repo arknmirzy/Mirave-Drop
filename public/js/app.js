@@ -12,6 +12,8 @@ class MiraveDropApp {
     this.lanUrl = window.location.origin;
     this.roomId = this.initRoomId();
     this.deviceId = this.initDeviceId();
+    this._localBlobUrls = new Map();
+    this._deletedIds = this.loadDeletedIds();
     this._dragCounter = 0;
 
     this.dragOverlay = document.getElementById('drag-overlay');
@@ -51,9 +53,13 @@ class MiraveDropApp {
     this.previewDownloadBtn = document.getElementById('preview-download-btn');
 
     this.bindEvents();
+    this.restoreCachedItems();
     this.loadInfo();
     this.loadItems();
     this.connectSSE();
+    setInterval(() => {
+      if (!document.hidden) this.loadItems();
+    }, 4000);
     window.addEventListener('pagehide', () => {
       if (this._eventSource) {
         this._eventSource.close();
@@ -65,6 +71,51 @@ class MiraveDropApp {
       this.renderDevices();
       this.renderItems();
     });
+  }
+
+  _cacheKey() {
+    return `mirave_drop_items_${this.roomId || 'lan'}`;
+  }
+
+  _deletedKey() {
+    return `mirave_drop_deleted_${this.roomId || 'lan'}`;
+  }
+
+  loadDeletedIds() {
+    try {
+      const raw = localStorage.getItem(this._deletedKey());
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.slice(-200) : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  saveDeletedIds() {
+    try {
+      localStorage.setItem(this._deletedKey(), JSON.stringify(Array.from(this._deletedIds).slice(-200)));
+    } catch {}
+  }
+
+  saveCachedItems() {
+    try {
+      const slim = this.items.slice(0, 120);
+      localStorage.setItem(this._cacheKey(), JSON.stringify(slim));
+    } catch {}
+  }
+
+  restoreCachedItems() {
+    try {
+      const raw = localStorage.getItem(this._cacheKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) {
+        this.items = parsed
+          .filter((it) => it?.id && !this._deletedIds.has(it.id))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        this.renderItems();
+      }
+    } catch {}
   }
 
   initRoomId() {
@@ -266,7 +317,12 @@ class MiraveDropApp {
       if (!confirm(dropT('confirm_clear'))) return;
       try {
         await fetch(this.apiUrl('/api/items'), { method: 'DELETE' });
+        for (const it of this.items) {
+          if (it?.id) this._deletedIds.add(it.id);
+        }
+        this.saveDeletedIds();
         this.items = [];
+        this.saveCachedItems();
         this.renderItems();
         this.showToast(dropT('toast_cleared'));
       } catch {
@@ -327,10 +383,15 @@ class MiraveDropApp {
       const res = await fetch(this.apiUrl('/api/items'));
       const data = await res.json();
       if (Array.isArray(data.items)) {
-        const sorted = [...data.items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        // On Vercel ephemeral instances, keep recent local items if a cold instance returns empty
-        if (sorted.length === 0 && this.items.length > 0 && this.roomId) return;
-        this.items = sorted;
+        const merged = new Map();
+        for (const it of this.items) {
+          if (it?.id && !this._deletedIds.has(it.id)) merged.set(it.id, it);
+        }
+        for (const it of data.items) {
+          if (it?.id && !this._deletedIds.has(it.id)) merged.set(it.id, it);
+        }
+        this.items = Array.from(merged.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        this.saveCachedItems();
         this.renderItems();
       }
     } catch {}
@@ -384,20 +445,34 @@ class MiraveDropApp {
             changed = true;
           }
         }
-        if (changed) this.renderItems();
+        if (changed) {
+          this.items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          this.saveCachedItems();
+          this.renderItems();
+        }
       } catch {}
     });
 
     es.addEventListener('item_deleted', (e) => {
       try {
         const d = JSON.parse(e.data);
+        if (d.id) {
+          this._deletedIds.add(d.id);
+          this.saveDeletedIds();
+        }
         this.items = this.items.filter(x => x.id !== d.id);
+        this.saveCachedItems();
         this.renderItems();
       } catch {}
     });
 
     es.addEventListener('items_cleared', () => {
+      for (const it of this.items) {
+        if (it?.id) this._deletedIds.add(it.id);
+      }
+      this.saveDeletedIds();
       this.items = [];
+      this.saveCachedItems();
       this.renderItems();
     });
 
@@ -447,67 +522,105 @@ class MiraveDropApp {
     this.devicesList.appendChild(frag);
   }
 
-  uploadFiles(fileList) {
+  async uploadFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const formData = new FormData();
-    let totalBytes = 0;
-    for (const f of files) {
-      const name = f.name || `clipboard-${Date.now()}.png`;
-      formData.append('files', f, name);
-      totalBytes += f.size || 0;
-    }
-
-    this.progressWrap?.classList.remove('hidden');
-    if (this.progressFill) this.progressFill.style.width = '0%';
-    if (this.progressPct) this.progressPct.textContent = '0%';
-    if (this.progressLabel) {
-      this.progressLabel.textContent = files.length === 1
-        ? `${files[0].name || 'Gambar'}`
-        : `${files.length} file (${this.formatSize(totalBytes)})`;
-    }
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', this.apiUrl('/api/upload'));
-    if (this.customDeviceName) {
-      xhr.setRequestHeader('X-Device-Name', this.customDeviceName);
-    }
-
-    xhr.upload.onprogress = (e) => {
-      if (!e.lengthComputable) return;
-      const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
-      if (this.progressFill) this.progressFill.style.width = `${pct}%`;
-      if (this.progressPct) this.progressPct.textContent = `${this.formatSize(e.loaded)} / ${this.formatSize(e.total)} (${pct}%)`;
-    };
-
-    xhr.onload = () => {
-      setTimeout(() => this.progressWrap?.classList.add('hidden'), 500);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (Array.isArray(res.items)) {
-            for (let i = res.items.length - 1; i >= 0; i--) {
-              const it = res.items[i];
-              if (!this.items.some(x => x.id === it.id)) {
-                this.items.unshift(it);
-              }
-            }
-            this.renderItems();
-          }
-        } catch {}
-        this.showToast(dropT('toast_files_sent', { n: files.length }));
-      } else {
-        this.showToast(dropT('toast_upload_fail'));
+    const isCloud = Boolean(this.roomId);
+    const VERCEL_SAFE_LIMIT = 4.2 * 1024 * 1024;
+    if (isCloud) {
+      const tooBig = files.find((f) => (f.size || 0) > VERCEL_SAFE_LIMIT);
+      if (tooBig) {
+        this.showToast(`"${tooBig.name}" > 4 MB (Vercel limit). Run locally for up to 2 GB/file.`);
       }
-    };
+    }
 
-    xhr.onerror = () => {
-      this.progressWrap?.classList.add('hidden');
-      this.showToast(dropT('toast_conn_lost'));
-    };
+    const sendBatch = (batch) => new Promise((resolve) => {
+      const formData = new FormData();
+      let totalBytes = 0;
+      for (const f of batch) {
+        const name = f.name || `clipboard-${Date.now()}.png`;
+        formData.append('files', f, name);
+        totalBytes += f.size || 0;
+      }
 
-    xhr.send(formData);
+      this.progressWrap?.classList.remove('hidden');
+      if (this.progressFill) this.progressFill.style.width = '0%';
+      if (this.progressPct) this.progressPct.textContent = '0%';
+      if (this.progressLabel) {
+        this.progressLabel.textContent = batch.length === 1
+          ? `${batch[0].name || 'File'}`
+          : `${batch.length} file (${this.formatSize(totalBytes)})`;
+      }
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', this.apiUrl('/api/upload'));
+      if (this.customDeviceName) {
+        xhr.setRequestHeader('X-Device-Name', this.customDeviceName);
+      }
+
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+        if (this.progressFill) this.progressFill.style.width = `${pct}%`;
+        if (this.progressPct) this.progressPct.textContent = `${this.formatSize(e.loaded)} / ${this.formatSize(e.total)} (${pct}%)`;
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const res = JSON.parse(xhr.responseText);
+            if (Array.isArray(res.items)) {
+              for (let i = res.items.length - 1; i >= 0; i--) {
+                const it = res.items[i];
+                const matchingFile = batch[i] || batch[0];
+                if (matchingFile && (it.category === 'image' || it.category === 'video')) {
+                  try { this._localBlobUrls.set(it.id, URL.createObjectURL(matchingFile)); } catch {}
+                }
+                if (!this.items.some(x => x.id === it.id)) {
+                  this.items.unshift(it);
+                }
+              }
+              this.items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              this.saveCachedItems();
+              this.renderItems();
+            }
+          } catch {}
+          resolve({ ok: true, count: batch.length });
+        } else {
+          let errMsg = dropT('toast_upload_fail');
+          if (xhr.status === 413) errMsg = 'File exceeds 4.5 MB web limit.';
+          else {
+            try { errMsg = JSON.parse(xhr.responseText)?.error || errMsg; } catch {}
+          }
+          resolve({ ok: false, error: errMsg });
+        }
+      };
+
+      xhr.onerror = () => resolve({ ok: false, error: dropT('toast_conn_lost') });
+      xhr.send(formData);
+    });
+
+    const eligible = isCloud ? files.filter((f) => (f.size || 0) <= VERCEL_SAFE_LIMIT) : files;
+    if (eligible.length === 0) return;
+
+    let sentCount = 0;
+    let lastError = '';
+    if (isCloud && eligible.length > 1) {
+      for (const f of eligible) {
+        const r = await sendBatch([f]);
+        if (r.ok) sentCount += r.count;
+        else lastError = r.error;
+      }
+    } else {
+      const r = await sendBatch(eligible);
+      if (r.ok) sentCount += r.count;
+      else lastError = r.error;
+    }
+
+    setTimeout(() => this.progressWrap?.classList.add('hidden'), 500);
+    if (sentCount > 0) this.showToast(dropT('toast_files_sent', { n: sentCount }));
+    else if (lastError) this.showToast(lastError);
   }
 
   async sendText() {
@@ -529,6 +642,8 @@ class MiraveDropApp {
       if (res.ok && data.item) {
         if (!this.items.some(x => x.id === data.item.id)) {
           this.items.unshift(data.item);
+          this.items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          this.saveCachedItems();
           this.renderItems();
         }
         this.textInput.value = '';
@@ -547,7 +662,10 @@ class MiraveDropApp {
     try {
       const res = await fetch(this.apiUrl(`/api/items/${encodeURIComponent(id)}`), { method: 'DELETE' });
       if (res.ok) {
+        this._deletedIds.add(id);
+        this.saveDeletedIds();
         this.items = this.items.filter(x => x.id !== id);
+        this.saveCachedItems();
         this.renderItems();
       }
     } catch {
@@ -646,6 +764,7 @@ class MiraveDropApp {
         card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
       } else {
         const fileUrl = this.apiUrl(`/api/files/${encodeURIComponent(item.id)}`);
+        const previewUrl = this._localBlobUrls.get(item.id) || fileUrl;
         const downloadUrl = `${fileUrl}${fileUrl.includes('?') ? '&' : '?'}download=1`;
         const safeName = this.escapeHtml(item.name);
         const isImg = item.category === 'image';
@@ -653,7 +772,7 @@ class MiraveDropApp {
         const isAud = item.category === 'audio';
 
         const thumbHtml = isImg
-          ? `<img class="item-thumb" src="${fileUrl}" alt="${safeName}" loading="lazy">`
+          ? `<img class="item-thumb" src="${previewUrl}" alt="${safeName}" loading="lazy">`
           : `<div class="item-icon-box ${isVid ? 'previewable' : ''}">${this.getCategoryIcon(item.category)}</div>`;
 
         card.innerHTML = `
@@ -684,8 +803,22 @@ class MiraveDropApp {
         `;
 
         if (isImg || isVid) {
-          card.querySelector('.item-thumb, .previewable')?.addEventListener('click', () => this.openPreview(item, fileUrl, downloadUrl));
-          card.querySelector('.btn-preview-item')?.addEventListener('click', () => this.openPreview(item, fileUrl, downloadUrl));
+          const imgEl = card.querySelector('.item-thumb');
+          if (imgEl) {
+            imgEl.addEventListener('error', () => {
+              const fallback = this._localBlobUrls.get(item.id);
+              if (fallback && imgEl.src !== fallback) {
+                imgEl.src = fallback;
+              } else {
+                const box = document.createElement('div');
+                box.className = 'item-icon-box';
+                box.innerHTML = this.getCategoryIcon(item.category);
+                imgEl.replaceWith(box);
+              }
+            });
+          }
+          card.querySelector('.item-thumb, .previewable')?.addEventListener('click', () => this.openPreview(item, previewUrl, downloadUrl));
+          card.querySelector('.btn-preview-item')?.addEventListener('click', () => this.openPreview(item, previewUrl, downloadUrl));
         }
         card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
       }
