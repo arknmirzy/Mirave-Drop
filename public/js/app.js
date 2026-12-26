@@ -55,11 +55,11 @@ class MiraveDropApp {
     this.bindEvents();
     this.restoreCachedItems();
     this.loadInfo();
-    this.loadItems();
+    this.loadItems(true);
     this.connectSSE();
     setInterval(() => {
-      if (!document.hidden) this.loadItems();
-    }, 4000);
+      if (!document.hidden) this.loadItems(false);
+    }, 2500);
     window.addEventListener('pagehide', () => {
       if (this._eventSource) {
         this._eventSource.close();
@@ -378,9 +378,9 @@ class MiraveDropApp {
     } catch {}
   }
 
-  async loadItems() {
+  async loadItems(allowFastRetry = false) {
     try {
-      const res = await fetch(this.apiUrl('/api/items'));
+      const res = await fetch(this.apiUrl('/api/items'), { cache: 'no-store' });
       const data = await res.json();
       if (Array.isArray(data.items)) {
         const merged = new Map();
@@ -393,6 +393,10 @@ class MiraveDropApp {
         this.items = Array.from(merged.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         this.saveCachedItems();
         this.renderItems();
+        if (allowFastRetry && data.items.length === 0 && this.roomId) {
+          setTimeout(() => this.loadItems(false), 600);
+          setTimeout(() => this.loadItems(false), 1500);
+        }
       }
     } catch {}
   }
