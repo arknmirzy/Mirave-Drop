@@ -1,3 +1,5 @@
+const dropT = (key, vars) => (window.miraveDropI18n ? window.miraveDropI18n.t(key, vars) : key);
+
 class MiraveDropApp {
   constructor() {
     this.items = [];
@@ -51,6 +53,11 @@ class MiraveDropApp {
     this.loadInfo();
     this.loadItems();
     this.connectSSE();
+    window.addEventListener('mirave-drop-lang-change', () => {
+      this.updateClientCount(this.devices?.length || 1);
+      this.renderDevices();
+      this.renderItems();
+    });
   }
 
   initRoomId() {
@@ -234,14 +241,14 @@ class MiraveDropApp {
 
     this.clearAllBtn?.addEventListener('click', async () => {
       if (this.items.length === 0) return;
-      if (!confirm('Hapus semua file dan teks yang dibagikan?')) return;
+      if (!confirm(dropT('confirm_clear'))) return;
       try {
         await fetch(this.apiUrl('/api/items'), { method: 'DELETE' });
         this.items = [];
         this.renderItems();
-        this.showToast('Semua kiriman dibersihkan.');
+        this.showToast(dropT('toast_cleared'));
       } catch {
-        this.showToast('Gagal menghapus semua item.');
+        this.showToast(dropT('toast_clear_fail'));
       }
     });
 
@@ -257,9 +264,9 @@ class MiraveDropApp {
       if (e.target === this.qrModal) this.qrModal.classList.add('hidden');
     });
 
-    document.getElementById('btn-copy-lan-top')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
-    document.getElementById('btn-copy-lan-url')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
-    document.getElementById('btn-copy-lan-modal')?.addEventListener('click', () => this.copyText(this.lanUrl, 'Alamat LAN disalin!'));
+    document.getElementById('btn-copy-lan-top')?.addEventListener('click', () => this.copyText(this.lanUrl, dropT('toast_url_copied')));
+    document.getElementById('btn-copy-lan-url')?.addEventListener('click', () => this.copyText(this.lanUrl, dropT('toast_url_copied')));
+    document.getElementById('btn-copy-lan-modal')?.addEventListener('click', () => this.copyText(this.lanUrl, dropT('toast_url_copied')));
 
     document.getElementById('btn-close-preview')?.addEventListener('click', () => this.closePreview());
     this.previewModal?.addEventListener('click', (e) => {
@@ -368,19 +375,19 @@ class MiraveDropApp {
 
     es.onerror = () => {
       this.statusPill?.classList.add('offline');
-      if (this.clientCountText) this.clientCountText.textContent = 'Menghubungkan ulang...';
+      if (this.clientCountText) this.clientCountText.textContent = dropT('reconnecting');
     };
   }
 
   updateClientCount(count) {
     if (!this.clientCountText) return;
-    this.clientCountText.textContent = `${count} perangkat`;
+    this.clientCountText.textContent = count === 1 ? dropT('connected_one', { n: count }) : dropT('connected_many', { n: count });
   }
 
   renderDevices() {
     if (!this.devicesList) return;
     if (!this.devices || this.devices.length === 0) {
-      this.devicesList.innerHTML = '<div class="empty-state" style="padding:24px"><p>Belum ada perangkat terhubung</p></div>';
+      this.devicesList.innerHTML = `<div class="empty-state" style="padding:24px"><p>${this.escapeHtml(dropT('no_devices'))}</p></div>`;
       return;
     }
 
@@ -398,8 +405,8 @@ class MiraveDropApp {
         </div>
         <div class="device-row-info">
           <div class="device-row-name">
-            <span>${this.escapeHtml(dev.device || 'Perangkat')}</span>
-            ${isSelf ? '<span class="device-self-tag">Perangkat ini</span>' : ''}
+            <span>${this.escapeHtml(dev.device || dropT('device_label'))}</span>
+            ${isSelf ? `<span class="device-self-tag">${this.escapeHtml(dropT('this_device_tag'))}</span>` : ''}
           </div>
           <div class="device-row-meta">${this.escapeHtml(dev.browser || 'Browser')} • ${this.escapeHtml(dev.ip || 'LAN')} • ${this.formatTime(dev.connectedAt)}</div>
         </div>
@@ -461,15 +468,15 @@ class MiraveDropApp {
             this.renderItems();
           }
         } catch {}
-        this.showToast(`${files.length} file terkirim!`);
+        this.showToast(dropT('toast_files_sent', { n: files.length }));
       } else {
-        this.showToast('Gagal mengunggah file.');
+        this.showToast(dropT('toast_upload_fail'));
       }
     };
 
     xhr.onerror = () => {
       this.progressWrap?.classList.add('hidden');
-      this.showToast('Koneksi terputus saat mengunggah.');
+      this.showToast(dropT('toast_conn_lost'));
     };
 
     xhr.send(formData);
@@ -497,12 +504,12 @@ class MiraveDropApp {
           this.renderItems();
         }
         this.textInput.value = '';
-        this.showToast('Teks terkirim!');
+        this.showToast(dropT('toast_text_sent'));
       } else {
-        this.showToast(data.error || 'Gagal mengirim teks.');
+        this.showToast(data.error || dropT('toast_text_fail'));
       }
     } catch {
-      this.showToast('Gagal mengirim teks.');
+      this.showToast(dropT('toast_text_fail'));
     } finally {
       this.sendTextBtn.disabled = false;
     }
@@ -516,7 +523,7 @@ class MiraveDropApp {
         this.renderItems();
       }
     } catch {
-      this.showToast('Gagal menghapus item.');
+      this.showToast(dropT('toast_delete_fail'));
     }
   }
 
@@ -572,7 +579,7 @@ class MiraveDropApp {
       const card = document.createElement('article');
       card.className = 'item-card';
       const timeStr = this.formatTime(item.createdAt);
-      const device = this.escapeHtml(item.device || 'Perangkat');
+      const device = this.escapeHtml(item.device || dropT('device_label'));
 
       if (item.type === 'text') {
         const safeText = this.escapeHtml(item.text);
@@ -587,27 +594,27 @@ class MiraveDropApp {
               </svg>
             </div>
             <div class="item-info">
-              <div class="item-title">${safeHref ? 'Tautan' : 'Catatan Teks'}</div>
+              <div class="item-title">${safeHref ? dropT('item_link') : dropT('item_note')}</div>
               <div class="item-meta">
                 <span class="device-badge">${device}</span>
                 <span>${timeStr}</span>
               </div>
             </div>
             <div class="item-actions">
-              ${safeHref ? `<a class="icon-btn" href="${safeHref}" target="_blank" rel="noopener noreferrer" title="Buka Link">
+              ${safeHref ? `<a class="icon-btn" href="${safeHref}" target="_blank" rel="noopener noreferrer" title="Open Link">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               </a>` : ''}
-              <button type="button" class="icon-btn btn-copy-item" title="Salin Teks">
+              <button type="button" class="icon-btn btn-copy-item" title="${this.escapeHtml(dropT('copy_text_title'))}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
-              <button type="button" class="icon-btn delete btn-delete-item" title="Hapus">
+              <button type="button" class="icon-btn delete btn-delete-item" title="${this.escapeHtml(dropT('delete_title'))}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
               </button>
             </div>
           </div>
           <div class="item-text-box">${safeText}</div>
         `;
-        card.querySelector('.btn-copy-item')?.addEventListener('click', () => this.copyText(item.text, 'Teks disalin!'));
+        card.querySelector('.btn-copy-item')?.addEventListener('click', () => this.copyText(item.text, dropT('toast_text_copied')));
         card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
       } else {
         const fileUrl = this.apiUrl(`/api/files/${encodeURIComponent(item.id)}`);
@@ -634,13 +641,13 @@ class MiraveDropApp {
               </div>
             </div>
             <div class="item-actions">
-              ${(isImg || isVid) ? `<button type="button" class="icon-btn btn-preview-item" title="Pratinjau">
+              ${(isImg || isVid) ? `<button type="button" class="icon-btn btn-preview-item" title="${this.escapeHtml(dropT('preview_title'))}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>` : ''}
-              <a class="icon-btn" href="${downloadUrl}" download="${safeName}" title="Unduh File">
+              <a class="icon-btn" href="${downloadUrl}" download="${safeName}" title="${this.escapeHtml(dropT('download_file_title'))}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               </a>
-              <button type="button" class="icon-btn delete btn-delete-item" title="Hapus">
+              <button type="button" class="icon-btn delete btn-delete-item" title="${this.escapeHtml(dropT('delete_title'))}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
               </button>
             </div>

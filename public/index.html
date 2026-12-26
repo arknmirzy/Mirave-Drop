@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -9,7 +9,7 @@
   <title>Mirave Drop</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/mirave-drop-logo.svg">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
   <!-- 3D Depth & Custom Wallpaper Background Stage -->
@@ -30,7 +30,7 @@
         <polyline points="17 8 12 3 7 8"/>
         <line x1="12" y1="3" x2="12" y2="15"/>
       </svg>
-      <span>Lepas file di mana saja untuk mengirim</span>
+      <span data-i18n="drag_drop_anywhere">Drop files anywhere to send</span>
     </div>
   </div>
 
@@ -40,33 +40,37 @@
         <img src="icons/mirave-drop-logo.svg" alt="Mirave Drop" class="brand-logo">
         <div class="brand-title-wrap">
           <h1>Mirave Drop</h1>
-          <button type="button" class="lan-pill" id="btn-copy-lan-top" title="Salin alamat LAN untuk dibuka di HP">
+          <button type="button" class="lan-pill" id="btn-copy-lan-top" data-i18n-title="copy_lan_title" title="Copy room/LAN URL to open on phone">
             <span id="lan-url-top">localhost:3030</span>
           </button>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button type="button" class="status-pill" id="status-pill" title="Lihat daftar perangkat yang terhubung">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-opt active" data-lang="en">EN</button>
+          <button type="button" class="lang-opt" data-lang="id">ID</button>
+        </div>
+        <button type="button" class="status-pill" id="status-pill" data-i18n-title="devices_title" title="View connected devices">
           <span class="status-dot"></span>
-          <span id="client-count-text">Menghubungkan...</span>
+          <span id="client-count-text" data-i18n="connecting">Connecting...</span>
         </button>
-        <button type="button" class="btn-outline btn-icon-label" id="btn-open-bg-studio" title="Atur Background 3D & Wallpaper Custom">
+        <button type="button" class="btn-outline btn-icon-label" id="btn-open-bg-studio" data-i18n-title="bg_studio_title" title="Customize 3D Background &amp; Custom Wallpaper">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="18" height="18" rx="3"/>
             <circle cx="8.5" cy="8.5" r="1.5"/>
             <polyline points="21 15 16 10 5 21"/>
           </svg>
-          <span>Latar 3D</span>
+          <span data-i18n="bg_studio_btn">3D Bg</span>
         </button>
-        <button type="button" class="btn-outline btn-icon-label" id="btn-show-qr" title="Hubungkan HP via QR Code">
+        <button type="button" class="btn-outline btn-icon-label" id="btn-show-qr" data-i18n-title="connect_phone_title" title="Connect phone via QR Code">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="7" height="7" rx="1"/>
             <rect x="14" y="3" width="7" height="7" rx="1"/>
             <rect x="3" y="14" width="7" height="7" rx="1"/>
             <path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h3"/>
           </svg>
-          <span>Hubungkan HP</span>
+          <span data-i18n="connect_phone_btn">Connect Phone</span>
         </button>
       </div>
     </div>
@@ -90,20 +94,20 @@
                 </svg>
               </div>
               <div class="dropzone-text">
-                <strong>Kirim File & Media</strong>
-                <span>Tanpa kompresi • Maks 2 GB/file</span>
+                <strong data-i18n="send_files_title">Send Files &amp; Media</strong>
+                <span data-i18n="send_files_sub">Uncompressed • Max 2 GB/file</span>
               </div>
             </div>
             <div class="dropzone-actions">
-              <button type="button" class="btn-solid btn-full" id="btn-pick-files">Pilih File dari Perangkat</button>
-              <span class="dropzone-hint">Atau seret file / tekan <kbd>Ctrl+V</kbd> untuk tempel gambar</span>
+              <button type="button" class="btn-solid btn-full" id="btn-pick-files" data-i18n="pick_files_btn">Choose Files from Device</button>
+              <span class="dropzone-hint" data-i18n="dropzone_hint">Or drag files / press Ctrl+V to paste images</span>
             </div>
           </div>
 
           <!-- Upload Progress -->
           <div class="upload-progress-wrap hidden" id="upload-progress-wrap">
             <div class="upload-progress-meta">
-              <span id="upload-status-label">Mengunggah...</span>
+              <span id="upload-status-label" data-i18n="uploading">Uploading...</span>
               <span id="upload-pct-label">0%</span>
             </div>
             <div class="progress-track">
@@ -116,13 +120,13 @@
           <!-- Quick Text / Link Drop -->
           <div class="text-composer">
             <div class="section-label">
-              <span>Kirim Teks / Tautan</span>
+              <span data-i18n="send_text_title">Send Text / Link</span>
               <kbd>Ctrl+Enter</kbd>
             </div>
-            <textarea id="text-input" rows="3" placeholder="Tempel link, catatan, atau snippet kode..."></textarea>
+            <textarea id="text-input" rows="3" data-i18n-ph="text_ph" placeholder="Paste link, note, or code snippet..."></textarea>
             <div class="text-actions">
-              <button type="button" class="btn-outline btn-sm" id="btn-paste-send">Tempel & Kirim</button>
-              <button type="button" class="btn-solid btn-sm" id="btn-send-text">Kirim Teks</button>
+              <button type="button" class="btn-outline btn-sm" id="btn-paste-send" data-i18n="paste_send_btn">Paste &amp; Send</button>
+              <button type="button" class="btn-solid btn-sm" id="btn-send-text" data-i18n="send_text_btn">Send Text</button>
             </div>
           </div>
         </section>
@@ -131,9 +135,9 @@
         <section class="surface qr-card" id="qr-card-desktop">
           <div class="qr-frame" id="qr-inline-box"></div>
           <div class="qr-info">
-            <strong>Buka di HP</strong>
-            <p>Scan QR dengan kamera HP pada Wi-Fi yang sama.</p>
-            <button type="button" class="url-chip" id="btn-copy-lan-url" title="Salin alamat LAN">
+            <strong data-i18n="open_phone_title">Open on Phone</strong>
+            <p data-i18n="open_phone_sub">Scan QR with your phone camera to join this room.</p>
+            <button type="button" class="url-chip" id="btn-copy-lan-url" data-i18n-title="copy_url_title" title="Copy URL">
               <span id="lan-url-text">http://...</span>
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="9" y="9" width="13" height="13" rx="2"/>
@@ -148,10 +152,10 @@
       <section class="feed-stage">
         <div class="feed-toolbar">
           <div class="segmented" id="filter-chips" role="tablist">
-            <button type="button" class="chip active" data-filter="all">Semua <span class="chip-count" id="count-all">0</span></button>
-            <button type="button" class="chip" data-filter="media">Media <span class="chip-count" id="count-media">0</span></button>
-            <button type="button" class="chip" data-filter="files">File <span class="chip-count" id="count-files">0</span></button>
-            <button type="button" class="chip" data-filter="text">Teks <span class="chip-count" id="count-text">0</span></button>
+            <button type="button" class="chip active" data-filter="all"><span data-i18n="filter_all">All</span> <span class="chip-count" id="count-all">0</span></button>
+            <button type="button" class="chip" data-filter="media"><span data-i18n="filter_media">Media</span> <span class="chip-count" id="count-media">0</span></button>
+            <button type="button" class="chip" data-filter="files"><span data-i18n="filter_files">Files</span> <span class="chip-count" id="count-files">0</span></button>
+            <button type="button" class="chip" data-filter="text"><span data-i18n="filter_text">Text</span> <span class="chip-count" id="count-text">0</span></button>
           </div>
 
           <div class="feed-tools-right">
@@ -160,9 +164,9 @@
                 <circle cx="11" cy="11" r="8"/>
                 <line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <input type="search" id="search-input" placeholder="Cari...">
+              <input type="search" id="search-input" data-i18n-ph="search_ph" placeholder="Search...">
             </div>
-            <button type="button" class="btn-ghost-danger" id="btn-clear-all" title="Hapus semua kiriman">Bersihkan</button>
+            <button type="button" class="btn-ghost-danger" id="btn-clear-all" data-i18n="clear_all_btn" data-i18n-title="clear_all_title" title="Clear all shared items">Clear</button>
           </div>
         </div>
 
@@ -174,8 +178,8 @@
                 <path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
               </svg>
             </div>
-            <p>Belum ada kiriman</p>
-            <span>Kirim file, foto, video, atau teks dari HP atau PC — semuanya langsung tersinkron di sini.</span>
+            <p data-i18n="empty_title">No items yet</p>
+            <span data-i18n="empty_sub">Send files, photos, videos, or text from your phone or PC — everything syncs here.</span>
           </div>
         </div>
       </section>
@@ -185,21 +189,21 @@
   <!-- 3D & Custom Wallpaper Studio Modal -->
   <div class="modal-backdrop hidden" id="bg-studio-modal">
     <div class="modal-card studio-card">
-      <button type="button" class="modal-close" id="btn-close-bg-studio" aria-label="Tutup">&times;</button>
-      <h3>Studio Latar 3D & Wallpaper</h3>
-      <p class="modal-sub">Gunakan latar 3D interaktif atau unggah foto/video wallpaper pilihan Anda.</p>
+      <button type="button" class="modal-close" id="btn-close-bg-studio" data-i18n-aria="close_label" aria-label="Close">&times;</button>
+      <h3 data-i18n="studio_title">3D Background &amp; Wallpaper Studio</h3>
+      <p class="modal-sub" data-i18n="studio_sub">Use the interactive 3D background or upload your own photo/video wallpaper.</p>
 
       <input type="file" id="bg-file-input" accept="image/*,video/mp4,video/webm" hidden>
 
       <div class="studio-actions">
-        <button type="button" class="btn-solid btn-full" id="btn-upload-bg">Unggah Foto / Video Wallpaper</button>
-        <button type="button" class="btn-outline btn-full" id="btn-reset-bg">Gunakan Latar 3D Default</button>
+        <button type="button" class="btn-solid btn-full" id="btn-upload-bg" data-i18n="upload_bg_btn">Upload Photo / Video Wallpaper</button>
+        <button type="button" class="btn-outline btn-full" id="btn-reset-bg" data-i18n="reset_bg_btn">Use Default 3D Background</button>
       </div>
 
       <div class="studio-controls">
         <label class="slider-row">
           <div class="slider-head">
-            <span>Blur Latar</span>
+            <span data-i18n="bg_blur">Background Blur</span>
             <span id="val-bg-blur">12px</span>
           </div>
           <input type="range" id="range-bg-blur" min="0" max="40" value="12">
@@ -207,7 +211,7 @@
 
         <label class="slider-row">
           <div class="slider-head">
-            <span>Kecerahan</span>
+            <span data-i18n="bg_bright">Brightness</span>
             <span id="val-bg-bright">85%</span>
           </div>
           <input type="range" id="range-bg-bright" min="35" max="130" value="85">
@@ -215,14 +219,14 @@
 
         <label class="slider-row">
           <div class="slider-head">
-            <span>Gelapkan Overlay</span>
+            <span data-i18n="bg_dim">Dim Overlay</span>
             <span id="val-bg-dim">45%</span>
           </div>
           <input type="range" id="range-bg-dim" min="10" max="90" value="45">
         </label>
 
         <label class="toggle-row">
-          <span>Efek Kedalaman 3D Parallax</span>
+          <span data-i18n="bg_3d_parallax">3D Parallax Depth Effect</span>
           <input type="checkbox" id="toggle-bg-3d" checked>
         </label>
       </div>
@@ -232,12 +236,12 @@
   <!-- Connected Devices Modal -->
   <div class="modal-backdrop hidden" id="devices-modal">
     <div class="modal-card devices-modal-card">
-      <button type="button" class="modal-close" id="btn-close-devices" aria-label="Tutup">&times;</button>
-      <h3>Perangkat Terhubung</h3>
-      <p class="modal-sub">Daftar perangkat yang sedang membuka Mirave Drop secara real-time.</p>
+      <button type="button" class="modal-close" id="btn-close-devices" data-i18n-aria="close_label" aria-label="Close">&times;</button>
+      <h3 data-i18n="devices_modal_title">Connected Devices</h3>
+      <p class="modal-sub" data-i18n="devices_modal_sub">Devices currently connected to this Mirave Drop room in real time.</p>
       <div class="device-rename-row">
-        <input type="text" id="device-name-input" maxlength="32" placeholder="Nama perangkat ini (opsional)...">
-        <button type="button" class="btn-solid btn-sm" id="btn-save-device-name">Simpan</button>
+        <input type="text" id="device-name-input" maxlength="32" data-i18n-ph="device_name_ph" placeholder="This device name (optional)...">
+        <button type="button" class="btn-solid btn-sm" id="btn-save-device-name" data-i18n="save_btn">Save</button>
       </div>
       <div class="devices-list" id="devices-list"></div>
     </div>
@@ -246,9 +250,9 @@
   <!-- QR Modal -->
   <div class="modal-backdrop hidden" id="qr-modal">
     <div class="modal-card">
-      <button type="button" class="modal-close" id="btn-close-qr" aria-label="Tutup">&times;</button>
-      <h3>Hubungkan HP</h3>
-      <p class="modal-sub">Scan QR Code ini menggunakan kamera HP (pastikan terhubung ke Wi-Fi yang sama).</p>
+      <button type="button" class="modal-close" id="btn-close-qr" data-i18n-aria="close_label" aria-label="Close">&times;</button>
+      <h3 data-i18n="qr_modal_title">Connect Phone</h3>
+      <p class="modal-sub" data-i18n="qr_modal_sub">Scan this QR Code using your phone camera.</p>
       <div class="qr-frame qr-frame-lg" id="qr-modal-box"></div>
       <button type="button" class="url-chip url-chip-center" id="btn-copy-lan-modal">
         <span id="lan-url-modal-text">http://...</span>
@@ -262,8 +266,8 @@
       <div class="preview-header">
         <span id="preview-title">Preview</span>
         <div class="preview-actions">
-          <a id="preview-download-btn" class="btn-solid btn-sm" download>Unduh</a>
-          <button type="button" class="modal-close static" id="btn-close-preview" aria-label="Tutup">&times;</button>
+          <a id="preview-download-btn" class="btn-solid btn-sm" data-i18n="preview_dl" download>Download</a>
+          <button type="button" class="modal-close static" id="btn-close-preview" data-i18n-aria="close_label" aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="preview-body" id="preview-body"></div>
@@ -272,6 +276,7 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="js/app.js"></script>
+  <script src="js/i18n.js?v=1"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>
