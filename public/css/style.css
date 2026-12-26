@@ -1158,8 +1158,36 @@ kbd {
 
 @media (max-width: 600px) {
   .topbar-inner {
-    padding: 0 12px;
-    height: 52px;
+    padding: 8px 12px;
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .brand {
+    flex-shrink: 0;
+  }
+
+  .brand-title-wrap h1 {
+    font-size: 0.94rem;
+  }
+
+  .topbar-right {
+    margin-left: auto;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .lang-switch {
+    height: 30px;
+  }
+
+  .lang-opt {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 0.68rem;
   }
 
   .lan-pill,
@@ -1172,6 +1200,10 @@ kbd {
     height: 30px;
     padding: 0 9px;
     font-size: 0.72rem;
+    max-width: 145px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .btn-icon-label span {
@@ -1179,7 +1211,8 @@ kbd {
   }
 
   .btn-icon-label {
-    width: 32px;
+    width: 30px;
+    height: 30px;
     padding: 0;
   }
 

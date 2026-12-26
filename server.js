@@ -125,28 +125,36 @@ app.use('/api', rateLimit(240, 60_000), checkPin);
 // Persistence (items.json)
 // ----------------------------------------------------
 let items = [];
+let lastLoadedMtime = 0;
 
-function loadItems() {
+function loadItems(force = false) {
   try {
     if (fs.existsSync(DATA_FILE)) {
+      const stat = fs.statSync(DATA_FILE);
+      if (!force && stat.mtimeMs <= lastLoadedMtime) return;
+      lastLoadedMtime = stat.mtimeMs;
       const raw = fs.readFileSync(DATA_FILE, 'utf8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        // Verify file-type items still exist on disk
-        items = parsed.filter(it => it.type !== 'file' || (it.storedName && fs.existsSync(path.join(UPLOAD_DIR, it.storedName))));
+        // Verify file-type items still exist on disk and keep newest-first order
+        items = parsed
+          .filter(it => it.type !== 'file' || (it.storedName && fs.existsSync(path.join(UPLOAD_DIR, it.storedName))))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       }
     }
   } catch (err) {
     console.warn('Failed to load items.json:', err.message);
-    items = [];
+    if (force) items = [];
   }
 }
 
 function saveItems() {
   try {
+    items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const tmpFile = `${DATA_FILE}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(items, null, 2), 'utf8');
     fs.renameSync(tmpFile, DATA_FILE);
+    try { lastLoadedMtime = fs.statSync(DATA_FILE).mtimeMs; } catch {}
   } catch (err) {
     console.error('Failed to save items.json:', err.message);
   }
@@ -158,7 +166,7 @@ function toPublicItem(it) {
   return pub;
 }
 
-loadItems();
+loadItems(true);
 
 // ----------------------------------------------------
 // Helpers: LAN IP, Device Name, SSE Broadcast
@@ -280,11 +288,13 @@ const upload = multer({
 });
 
 function sanitizeDisplayName(name = 'file') {
-  // Handle UTF-8 filenames sent by browsers
-  let decoded = name;
-  try {
-    decoded = Buffer.from(name, 'latin1').toString('utf8');
-  } catch {}
+  let decoded = String(name || 'file');
+  if (/[ÃÂÐÑ]/.test(decoded)) {
+    try {
+      const utf8 = Buffer.from(decoded, 'latin1').toString('utf8');
+      if (!utf8.includes('\uFFFD')) decoded = utf8;
+    } catch {}
+  }
   return decoded.replace(/[\r\n\x00-\x1f\x7f]/g, '').trim() || 'file';
 }
 
@@ -335,24 +345,46 @@ app.get('/api/info', async (req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
-  if (sseClients.size >= MAX_SSE_CLIENTS) {
-    return res.status(503).json({ error: 'Terlalu banyak koneksi aktif' });
+  const clientIp = getClientIp(req);
+  let ipCount = 0;
+  for (const info of sseClients.values()) {
+    if (info.ip === clientIp) ipCount++;
+  }
+  if (sseClients.size >= MAX_SSE_CLIENTS || ipCount >= 12) {
+    return res.status(503).json({ error: 'Too many active connections' });
   }
   const roomId = getRoomId(req);
+  const rawDevId = (req.query?.deviceId || req.headers['x-mirave-device'] || '').toString().trim();
+  const deviceId = /^[a-zA-Z0-9_-]{6,48}$/.test(rawDevId) ? rawDevId : '';
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
   const device = detectDevice(req);
+  const browser = detectBrowser(req);
   const kind = /iphone|ipad|android|mobile/i.test(device) ? 'mobile' : 'desktop';
+
+  // Replace stale connection from the same browser/device on refresh
+  for (const [oldRes, oldInfo] of sseClients.entries()) {
+    const sameDevice = deviceId
+      ? (oldInfo.roomId === roomId && oldInfo.deviceId === deviceId)
+      : (oldInfo.roomId === roomId && oldInfo.ip === clientIp && oldInfo.device === device && oldInfo.browser === browser);
+    if (sameDevice) {
+      sseClients.delete(oldRes);
+      try { oldRes.end(); } catch {}
+    }
+  }
+
   const clientInfo = {
-    id: crypto.randomBytes(6).toString('hex'),
+    id: deviceId || crypto.randomBytes(6).toString('hex'),
+    deviceId,
     roomId,
     device,
-    browser: detectBrowser(req),
+    browser,
     kind,
-    ip: getClientIp(req),
+    ip: clientIp,
     connectedAt: Date.now()
   };
 
@@ -378,8 +410,13 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/items', (req, res) => {
+  loadItems();
   const roomId = getRoomId(req);
-  res.json({ items: items.filter((it) => (it.roomId || 'lan') === roomId).map(toPublicItem) });
+  const roomItems = items
+    .filter((it) => (it.roomId || 'lan') === roomId)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .map(toPublicItem);
+  res.json({ items: roomItems });
 });
 
 app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, res) => {

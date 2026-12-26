@@ -11,6 +11,7 @@ class MiraveDropApp {
     this.searchQuery = '';
     this.lanUrl = window.location.origin;
     this.roomId = this.initRoomId();
+    this.deviceId = this.initDeviceId();
     this._dragCounter = 0;
 
     this.dragOverlay = document.getElementById('drag-overlay');
@@ -53,6 +54,12 @@ class MiraveDropApp {
     this.loadInfo();
     this.loadItems();
     this.connectSSE();
+    window.addEventListener('pagehide', () => {
+      if (this._eventSource) {
+        this._eventSource.close();
+        this._eventSource = null;
+      }
+    });
     window.addEventListener('mirave-drop-lang-change', () => {
       this.updateClientCount(this.devices?.length || 1);
       this.renderDevices();
@@ -88,9 +95,24 @@ class MiraveDropApp {
   }
 
   apiUrl(pathStr) {
-    if (!this.roomId) return pathStr;
-    const sep = pathStr.includes('?') ? '&' : '?';
-    return `${pathStr}${sep}room=${encodeURIComponent(this.roomId)}`;
+    const u = new URL(pathStr, window.location.origin);
+    if (this.roomId) u.searchParams.set('room', this.roomId);
+    return `${u.pathname}${u.search}`;
+  }
+
+  initDeviceId() {
+    try {
+      let id = (localStorage.getItem('mirave_drop_device_id') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{6,48}$/.test(id)) {
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem('mirave_drop_device_id', id);
+      }
+      return id;
+    } catch {
+      return 'web-' + Math.random().toString(36).slice(2, 10);
+    }
   }
 
   bindEvents() {
@@ -305,7 +327,10 @@ class MiraveDropApp {
       const res = await fetch(this.apiUrl('/api/items'));
       const data = await res.json();
       if (Array.isArray(data.items)) {
-        this.items = data.items;
+        const sorted = [...data.items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        // On Vercel ephemeral instances, keep recent local items if a cold instance returns empty
+        if (sorted.length === 0 && this.items.length > 0 && this.roomId) return;
+        this.items = sorted;
         this.renderItems();
       }
     } catch {}
@@ -316,7 +341,10 @@ class MiraveDropApp {
       this._eventSource.close();
       this._eventSource = null;
     }
-    const qs = this.customDeviceName ? `?name=${encodeURIComponent(this.customDeviceName)}` : '';
+    const params = new URLSearchParams();
+    if (this.customDeviceName) params.set('name', this.customDeviceName);
+    if (this.deviceId) params.set('deviceId', this.deviceId);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const es = new EventSource(this.apiUrl(`/api/events${qs}`));
     this._eventSource = es;
 
