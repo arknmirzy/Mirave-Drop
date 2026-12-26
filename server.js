@@ -230,15 +230,24 @@ function getClientIp(req) {
   return clean === '::1' ? '127.0.0.1' : (clean || 'LAN');
 }
 
-const sseClients = new Map(); // res -> { id, device, browser, kind, ip, connectedAt }
+const sseClients = new Map(); // res -> { id, roomId, device, browser, kind, ip, connectedAt }
 
-function getConnectedDevices() {
-  return Array.from(sseClients.values());
+function getRoomId(req) {
+  if (!IS_VERCEL) return 'lan';
+  const raw = (req.query?.room || req.headers['x-mirave-room'] || '').toString().trim();
+  if (/^[a-zA-Z0-9_-]{4,32}$/.test(raw)) return raw;
+  const ipHash = crypto.createHash('sha256').update(getClientIp(req)).digest('hex').slice(0, 12);
+  return `ip_${ipHash}`;
 }
 
-function broadcast(event, payload) {
+function getConnectedDevices(roomId = 'lan') {
+  return Array.from(sseClients.values()).filter((c) => (c.roomId || 'lan') === roomId);
+}
+
+function broadcast(roomId, event, payload) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients.keys()) {
+  for (const [res, info] of sseClients.entries()) {
+    if ((info.roomId || 'lan') !== roomId) continue;
     try {
       res.write(msg);
     } catch {
@@ -288,10 +297,14 @@ function getFileCategory(mime = '', filename = '') {
 // ----------------------------------------------------
 // API Endpoints
 // ----------------------------------------------------
-app.get('/api/info', async (_req, res) => {
+app.get('/api/info', async (req, res) => {
+  const roomId = getRoomId(req);
   const lanIp = getLanIp();
-  const lanUrl = `http://${lanIp}:${PORT}`;
-  const localUrl = `http://localhost:${PORT}`;
+  const host = req.headers.host || '';
+  const lanUrl = IS_VERCEL && host
+    ? `https://${host}/?room=${encodeURIComponent(roomId)}`
+    : `http://${lanIp}:${PORT}`;
+  const localUrl = IS_VERCEL && host ? lanUrl : `http://localhost:${PORT}`;
   let qrSvg = '';
   try {
     qrSvg = await QRCode.toString(lanUrl, {
@@ -302,15 +315,18 @@ app.get('/api/info', async (_req, res) => {
     });
   } catch {}
 
+  const roomDevices = getConnectedDevices(roomId);
+  const roomItemsCount = items.filter((it) => (it.roomId || 'lan') === roomId).length;
   res.json({
-    lanIp,
-    port: PORT,
+    lanIp: IS_VERCEL && host ? host : lanIp,
+    port: IS_VERCEL ? 443 : PORT,
     lanUrl,
     localUrl,
     qrSvg,
-    clientCount: sseClients.size,
-    devices: getConnectedDevices(),
-    itemCount: items.length
+    roomId,
+    clientCount: roomDevices.length,
+    devices: roomDevices,
+    itemCount: roomItemsCount
   });
 });
 
@@ -318,6 +334,7 @@ app.get('/api/events', (req, res) => {
   if (sseClients.size >= MAX_SSE_CLIENTS) {
     return res.status(503).json({ error: 'Terlalu banyak koneksi aktif' });
   }
+  const roomId = getRoomId(req);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -327,6 +344,7 @@ app.get('/api/events', (req, res) => {
   const kind = /iphone|ipad|android|mobile/i.test(device) ? 'mobile' : 'desktop';
   const clientInfo = {
     id: crypto.randomBytes(6).toString('hex'),
+    roomId,
     device,
     browser: detectBrowser(req),
     kind,
@@ -335,9 +353,9 @@ app.get('/api/events', (req, res) => {
   };
 
   sseClients.set(res, clientInfo);
-  const devices = getConnectedDevices();
-  res.write(`event: connected\ndata: ${JSON.stringify({ selfId: clientInfo.id, clientCount: sseClients.size, devices })}\n\n`);
-  broadcast('clients', { clientCount: sseClients.size, devices });
+  const devices = getConnectedDevices(roomId);
+  res.write(`event: connected\ndata: ${JSON.stringify({ selfId: clientInfo.id, clientCount: devices.length, devices })}\n\n`);
+  broadcast(roomId, 'clients', { clientCount: devices.length, devices });
 
   const keepAlive = setInterval(() => {
     try {
@@ -350,12 +368,14 @@ app.get('/api/events', (req, res) => {
   req.on('close', () => {
     clearInterval(keepAlive);
     sseClients.delete(res);
-    broadcast('clients', { clientCount: sseClients.size, devices: getConnectedDevices() });
+    const leftDevices = getConnectedDevices(roomId);
+    broadcast(roomId, 'clients', { clientCount: leftDevices.length, devices: leftDevices });
   });
 });
 
-app.get('/api/items', (_req, res) => {
-  res.json({ items: items.map(toPublicItem) });
+app.get('/api/items', (req, res) => {
+  const roomId = getRoomId(req);
+  res.json({ items: items.filter((it) => (it.roomId || 'lan') === roomId).map(toPublicItem) });
 });
 
 app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, res) => {
@@ -364,6 +384,7 @@ app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, 
     return res.status(400).json({ error: 'Tidak ada file yang diunggah' });
   }
 
+  const roomId = getRoomId(req);
   const device = detectDevice(req);
   const added = [];
 
@@ -371,6 +392,7 @@ app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, 
     const originalName = sanitizeDisplayName(f.originalname);
     const entry = {
       id: crypto.randomBytes(8).toString('hex'),
+      roomId,
       type: 'file',
       name: originalName,
       storedName: f.filename,
@@ -395,7 +417,7 @@ app.post('/api/upload', rateLimit(40, 60_000), upload.array('files', 50), (req, 
   }
 
   saveItems();
-  broadcast('items_added', { items: added });
+  broadcast(roomId, 'items_added', { items: added });
   res.json({ ok: true, items: added });
 });
 
@@ -408,9 +430,11 @@ app.post('/api/text', rateLimit(60, 60_000), (req, res) => {
     return res.status(413).json({ error: 'Teks terlalu panjang (maks 500 KB)' });
   }
 
+  const roomId = getRoomId(req);
   const isUrl = /^https?:\/\/[^\s]+$/i.test(rawText);
   const entry = {
     id: crypto.randomBytes(8).toString('hex'),
+    roomId,
     type: 'text',
     text: rawText,
     isUrl,
@@ -424,7 +448,7 @@ app.post('/api/text', rateLimit(60, 60_000), (req, res) => {
   }
   saveItems();
   const pubEntry = toPublicItem(entry);
-  broadcast('items_added', { items: [pubEntry] });
+  broadcast(roomId, 'items_added', { items: [pubEntry] });
   res.json({ ok: true, item: pubEntry });
 });
 
@@ -456,7 +480,8 @@ app.get('/api/files/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
     return res.status(400).json({ error: 'ID file tidak valid' });
   }
-  const entry = items.find(it => it.id === req.params.id && it.type === 'file');
+  const roomId = getRoomId(req);
+  const entry = items.find(it => it.id === req.params.id && it.type === 'file' && (it.roomId || 'lan') === roomId);
   if (!entry) {
     return res.status(404).json({ error: 'File tidak ditemukan' });
   }
@@ -483,7 +508,8 @@ app.delete('/api/items/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
     return res.status(400).json({ error: 'ID item tidak valid' });
   }
-  const idx = items.findIndex(it => it.id === req.params.id);
+  const roomId = getRoomId(req);
+  const idx = items.findIndex(it => it.id === req.params.id && (it.roomId || 'lan') === roomId);
   if (idx === -1) {
     return res.status(404).json({ error: 'Item tidak ditemukan' });
   }
@@ -497,12 +523,18 @@ app.delete('/api/items/:id', (req, res) => {
   }
 
   saveItems();
-  broadcast('item_deleted', { id: removed.id });
+  broadcast(roomId, 'item_deleted', { id: removed.id });
   res.json({ ok: true, id: removed.id });
 });
 
-app.delete('/api/items', (_req, res) => {
+app.delete('/api/items', (req, res) => {
+  const roomId = getRoomId(req);
+  const remaining = [];
   for (const it of items) {
+    if ((it.roomId || 'lan') !== roomId) {
+      remaining.push(it);
+      continue;
+    }
     if (it.type === 'file' && it.storedName) {
       const filePath = path.join(UPLOAD_DIR, path.basename(it.storedName));
       if (fs.existsSync(filePath)) {
@@ -510,9 +542,9 @@ app.delete('/api/items', (_req, res) => {
       }
     }
   }
-  items = [];
+  items = remaining;
   saveItems();
-  broadcast('items_cleared', {});
+  broadcast(roomId, 'items_cleared', {});
   res.json({ ok: true });
 });
 

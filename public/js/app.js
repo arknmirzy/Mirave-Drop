@@ -8,6 +8,7 @@ class MiraveDropApp {
     this.filter = 'all';
     this.searchQuery = '';
     this.lanUrl = window.location.origin;
+    this.roomId = this.initRoomId();
     this._dragCounter = 0;
 
     this.dragOverlay = document.getElementById('drag-overlay');
@@ -50,6 +51,39 @@ class MiraveDropApp {
     this.loadInfo();
     this.loadItems();
     this.connectSSE();
+  }
+
+  initRoomId() {
+    const h = window.location.hostname || '';
+    const isLocal = ['localhost', '127.0.0.1'].includes(h) || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+    if (isLocal) return '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      let room = (params.get('room') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
+        room = (localStorage.getItem('mirave_drop_room') || '').trim();
+      }
+      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
+        const bytes = new Uint8Array(6);
+        crypto.getRandomValues(bytes);
+        room = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+      localStorage.setItem('mirave_drop_room', room);
+      if (params.get('room') !== room) {
+        params.set('room', room);
+        const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return room;
+    } catch {
+      return '';
+    }
+  }
+
+  apiUrl(pathStr) {
+    if (!this.roomId) return pathStr;
+    const sep = pathStr.includes('?') ? '&' : '?';
+    return `${pathStr}${sep}room=${encodeURIComponent(this.roomId)}`;
   }
 
   bindEvents() {
@@ -202,7 +236,7 @@ class MiraveDropApp {
       if (this.items.length === 0) return;
       if (!confirm('Hapus semua file dan teks yang dibagikan?')) return;
       try {
-        await fetch('/api/items', { method: 'DELETE' });
+        await fetch(this.apiUrl('/api/items'), { method: 'DELETE' });
         this.items = [];
         this.renderItems();
         this.showToast('Semua kiriman dibersihkan.');
@@ -235,12 +269,16 @@ class MiraveDropApp {
 
   async loadInfo() {
     try {
-      const res = await fetch('/api/info');
+      const res = await fetch(this.apiUrl('/api/info'));
       const data = await res.json();
       if (data.lanUrl) {
         this.lanUrl = data.lanUrl;
         if (this.lanUrlText) this.lanUrlText.textContent = data.lanUrl;
-        if (this.lanUrlTop) this.lanUrlTop.textContent = `${data.lanIp}:${data.port}`;
+        if (this.lanUrlTop) {
+          this.lanUrlTop.textContent = data.lanUrl.startsWith('https://')
+            ? new URL(data.lanUrl).host
+            : `${data.lanIp}:${data.port}`;
+        }
         if (this.lanUrlModalText) this.lanUrlModalText.textContent = data.lanUrl;
       }
       if (data.qrSvg && typeof data.qrSvg === 'string' && data.qrSvg.trim().startsWith('<svg') && !/<script|on\w+\s*=/i.test(data.qrSvg)) {
@@ -257,7 +295,7 @@ class MiraveDropApp {
 
   async loadItems() {
     try {
-      const res = await fetch('/api/items');
+      const res = await fetch(this.apiUrl('/api/items'));
       const data = await res.json();
       if (Array.isArray(data.items)) {
         this.items = data.items;
@@ -272,7 +310,7 @@ class MiraveDropApp {
       this._eventSource = null;
     }
     const qs = this.customDeviceName ? `?name=${encodeURIComponent(this.customDeviceName)}` : '';
-    const es = new EventSource(`/api/events${qs}`);
+    const es = new EventSource(this.apiUrl(`/api/events${qs}`));
     this._eventSource = es;
 
     es.addEventListener('connected', (e) => {
@@ -396,7 +434,7 @@ class MiraveDropApp {
     }
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
+    xhr.open('POST', this.apiUrl('/api/upload'));
     if (this.customDeviceName) {
       xhr.setRequestHeader('X-Device-Name', this.customDeviceName);
     }
@@ -447,7 +485,7 @@ class MiraveDropApp {
       if (this.customDeviceName) {
         headers['X-Device-Name'] = this.customDeviceName;
       }
-      const res = await fetch('/api/text', {
+      const res = await fetch(this.apiUrl('/api/text'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ text })
@@ -472,7 +510,7 @@ class MiraveDropApp {
 
   async deleteItem(id) {
     try {
-      const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const res = await fetch(this.apiUrl(`/api/items/${encodeURIComponent(id)}`), { method: 'DELETE' });
       if (res.ok) {
         this.items = this.items.filter(x => x.id !== id);
         this.renderItems();
@@ -572,8 +610,8 @@ class MiraveDropApp {
         card.querySelector('.btn-copy-item')?.addEventListener('click', () => this.copyText(item.text, 'Teks disalin!'));
         card.querySelector('.btn-delete-item')?.addEventListener('click', () => this.deleteItem(item.id));
       } else {
-        const fileUrl = `/api/files/${encodeURIComponent(item.id)}`;
-        const downloadUrl = `${fileUrl}?download=1`;
+        const fileUrl = this.apiUrl(`/api/files/${encodeURIComponent(item.id)}`);
+        const downloadUrl = `${fileUrl}${fileUrl.includes('?') ? '&' : '?'}download=1`;
         const safeName = this.escapeHtml(item.name);
         const isImg = item.category === 'image';
         const isVid = item.category === 'video';
