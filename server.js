@@ -119,10 +119,23 @@ function rateLimit(maxReqs, windowMs) {
   };
 }
 
-// PIN opsional (MIRAVE_PIN). Browser memakai cookie sesi; skrip bisa memakai header X-Mirave-Pin.
+// Ruang pribadi per PIN. MIRAVE_PIN (opsional) menjadi kode akses tambahan ke server.
 const SESSION_COOKIE = "mirave_drop_session";
-const sessionToken = MIRAVE_PIN ? crypto.createHmac("sha256", MIRAVE_PIN).update(SESSION_COOKIE).digest("hex") : "";
-const pinFailures = new Map(); // ip -> { count, resetAt }
+
+function loadSecret() {
+  if (process.env.MIRAVE_SECRET) return process.env.MIRAVE_SECRET;
+  if (IS_VERCEL) return crypto.randomBytes(32).toString("hex"); // tanpa MIRAVE_SECRET sesi mudah hilang
+  const file = path.join(DATA_DIR, "secret");
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch {
+    const secret = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(file, secret, { mode: 0o600 });
+    return secret;
+  }
+}
+const SERVER_SECRET = loadSecret();
+const sign = (room) => crypto.createHmac("sha256", SERVER_SECRET + MIRAVE_PIN).update(room).digest("hex");
 
 function safeEqual(x, y) {
   const a = Buffer.from(String(x));
@@ -130,47 +143,72 @@ function safeEqual(x, y) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function hasSession(req) {
+function sessionRoom(req) {
   const found = String(req.headers.cookie || "").split(";").map((c) => c.trim()).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  return Boolean(found) && safeEqual(found.slice(SESSION_COOKIE.length + 1), sessionToken);
+  if (!found) return "";
+  const [room, signature] = found.slice(SESSION_COOKIE.length + 1).split(".");
+  return /^[a-f0-9]{32}$/.test(room) && signature && safeEqual(signature, sign(room)) ? room : "";
 }
 
-// Maksimal 10 PIN salah per 10 menit untuk tiap alamat IP
-function tryPin(req, pin) {
+function weakPin(pin) {
+  return /^(.)\1+$/.test(pin) || "01234567890".includes(pin) || "09876543210".includes(pin);
+}
+
+// Maksimal 10 percobaan masuk per 10 menit untuk tiap alamat IP
+const loginAttempts = new Map();
+function tooManyAttempts(req) {
   const ip = getClientIp(req);
   const now = Date.now();
-  let f = pinFailures.get(ip);
-  if (!f || now > f.resetAt) f = { count: 0, resetAt: now + 10 * 60_000 };
-  if (f.count >= 10) return 429;
-  if (safeEqual(pin, MIRAVE_PIN)) return 200;
-  f.count += 1;
-  if (pinFailures.size > 5000) pinFailures.clear();
-  pinFailures.set(ip, f);
-  return 401;
+  let a = loginAttempts.get(ip);
+  if (!a || now > a.resetAt) a = { count: 0, resetAt: now + 10 * 60_000 };
+  a.count += 1;
+  if (loginAttempts.size > 5000) loginAttempts.clear();
+  loginAttempts.set(ip, a);
+  return a.count > 10;
 }
 
-function checkPin(req, res, next) {
-  if (!MIRAVE_PIN || hasSession(req)) return next();
-  const header = req.headers["x-mirave-pin"];
-  const status = header ? tryPin(req, header) : 401;
-  if (status === 200) return next();
-  res.status(status).json({ error: "PIN akses tidak valid atau diperlukan." });
+function requireRoom(req, res, next) {
+  if (sessionRoom(req)) return next();
+  res.status(401).json({ error: "Masukkan PIN dulu." });
+}
+
+function setSessionCookie(res, value, maxAge) {
+  const secure = IS_VERCEL ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`);
 }
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny' }));
 app.get("/api/session", (req, res) => {
-  res.json({ required: Boolean(MIRAVE_PIN), ok: !MIRAVE_PIN || hasSession(req) });
+  res.json({ ok: Boolean(sessionRoom(req)), access: Boolean(MIRAVE_PIN) });
 });
 app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
-  if (!MIRAVE_PIN) return res.json({ ok: true });
-  const status = tryPin(req, String(req.body?.pin ?? ""));
-  if (status !== 200) return res.status(status).json({ error: "PIN salah." });
-  const secure = IS_VERCEL ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200${secure}`);
+  if (tooManyAttempts(req)) return res.status(429).json({ error: "Terlalu banyak percobaan. Tunggu 10 menit." });
+  const pin = String(req.body?.pin ?? "");
+  if (MIRAVE_PIN && !safeEqual(req.body?.access ?? "", MIRAVE_PIN)) {
+    return res.status(401).json({ error: "Kode akses server salah." });
+  }
+  if (pin.length < 6 || pin.length > 64 || weakPin(pin)) {
+    return res.status(400).json({ error: "PIN minimal 6 karakter dan jangan berurutan atau sama semua." });
+  }
+  const room = crypto.scryptSync(pin, SERVER_SECRET, 16).toString("hex");
+  // File lama (sebelum ada PIN) dipindahkan ke ruang pertama yang masuk dari komputer server
+  if (!IS_VERCEL && getClientIp(req) === "127.0.0.1") {
+    loadItems();
+    const old = items.filter((it) => (it.roomId || "lan") === "lan");
+    if (old.length) {
+      old.forEach((it) => { it.roomId = room; });
+      saveItems();
+    }
+  }
+  setSessionCookie(res, `${room}.${sign(room)}`, 30 * 24 * 3600);
   res.json({ ok: true });
 });
-app.use('/api', rateLimit(900, 60_000), checkPin);
+app.post("/api/logout", (req, res) => {
+  setSessionCookie(res, "", 0);
+  res.json({ ok: true });
+});
+app.use('/api', rateLimit(900, 60_000), requireRoom);
 
 // Batas total ruang disk agar upload tidak bisa memenuhi penyimpanan
 const MAX_DISK_BYTES = (Number(process.env.MIRAVE_MAX_DISK_GB) || 10) * 1024 ** 3;
@@ -316,11 +354,7 @@ function getClientIp(req) {
 const sseClients = new Map(); // res -> { id, roomId, device, browser, kind, ip, connectedAt }
 
 function getRoomId(req) {
-  if (!IS_VERCEL) return 'lan';
-  const raw = (req.query?.room || req.headers['x-mirave-room'] || '').toString().trim();
-  if (/^[a-zA-Z0-9_-]{4,32}$/.test(raw)) return raw;
-  const ipHash = crypto.createHash('sha256').update(getClientIp(req)).digest('hex').slice(0, 12);
-  return `ip_${ipHash}`;
+  return sessionRoom(req);
 }
 
 function getConnectedDevices(roomId = 'lan') {
