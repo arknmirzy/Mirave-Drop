@@ -69,7 +69,7 @@ function isAllowedOrigin(origin, req) {
 }
 
 app.use((req, res, next) => {
-  if (!hostAllowed(req)) return res.status(403).json({ error: "Host tidak diizinkan." });
+  if (!hostAllowed(req)) return res.status(403).json({ error: "Host not allowed." });
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin, req)) {
     return res.status(403).json({ error: "Origin not allowed." });
@@ -84,7 +84,7 @@ app.use((req, res, next) => {
   if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
     const fetchSite = req.headers["sec-fetch-site"];
     if (fetchSite === "cross-site" && !origin) {
-      return res.status(403).json({ error: "Cross-site request ditolak." });
+      return res.status(403).json({ error: "Cross-site request blocked." });
     }
   }
   next();
@@ -113,7 +113,7 @@ function rateLimit(maxReqs, windowMs) {
     }
     bucket.count += 1;
     if (bucket.count > maxReqs) {
-      return res.status(429).json({ error: 'Terlalu banyak permintaan, coba lagi sebentar.' });
+      return res.status(429).json({ error: "Too many requests, try again shortly." });
     }
     next();
   };
@@ -124,7 +124,11 @@ const SESSION_COOKIE = "mirave_drop_session";
 
 function loadSecret() {
   if (process.env.MIRAVE_SECRET) return process.env.MIRAVE_SECRET;
-  if (IS_VERCEL) return crypto.randomBytes(32).toString("hex"); // tanpa MIRAVE_SECRET sesi mudah hilang
+  // Di Vercel tiap instance harus memakai kunci yang sama, kalau tidak sesi hilang saat refresh
+  if (IS_VERCEL) {
+    const seed = `${process.env.VERCEL_PROJECT_ID || ""}:${process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_URL || ""}`;
+    return crypto.createHash("sha256").update(`mirave:${seed}`).digest("hex");
+  }
   const file = path.join(DATA_DIR, "secret");
   try {
     return fs.readFileSync(file, "utf8").trim();
@@ -169,7 +173,7 @@ function tooManyAttempts(req) {
 
 function requireRoom(req, res, next) {
   if (sessionRoom(req)) return next();
-  res.status(401).json({ error: "Masukkan PIN dulu." });
+  res.status(401).json({ error: "Enter your PIN first." });
 }
 
 function setSessionCookie(res, value, maxAge) {
@@ -182,16 +186,52 @@ app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny' }));
 app.get("/api/session", (req, res) => {
   res.json({ ok: Boolean(sessionRoom(req)), access: Boolean(MIRAVE_PIN) });
 });
-app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
-  if (tooManyAttempts(req)) return res.status(429).json({ error: "Terlalu banyak percobaan. Tunggu 10 menit." });
+// Daftar ruang yang sudah dibuat. Di Vercel tidak ada penyimpanan tetap, jadi tidak diperiksa.
+const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
+function readRooms() {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(ROOMS_FILE, "utf8")));
+  } catch {
+    return new Set();
+  }
+}
+const roomExists = (room) => readRooms().has(room) || (loadItems(), items.some((it) => it.roomId === room));
+
+function checkPinRequest(req, res) {
+  if (tooManyAttempts(req)) {
+    res.status(429).json({ error: "Too many attempts. Wait 10 minutes." });
+    return "";
+  }
   const pin = String(req.body?.pin ?? "");
   if (MIRAVE_PIN && !safeEqual(req.body?.access ?? "", MIRAVE_PIN)) {
-    return res.status(401).json({ error: "Kode akses server salah." });
+    res.status(401).json({ error: "Wrong server access code." });
+    return "";
   }
   if (pin.length < 6 || pin.length > 64 || weakPin(pin)) {
-    return res.status(400).json({ error: "PIN minimal 6 karakter dan jangan berurutan atau sama semua." });
+    res.status(400).json({ error: "PIN needs at least 6 characters and can't be a sequence or one repeated character." });
+    return "";
   }
-  const room = crypto.scryptSync(pin, SERVER_SECRET, 16).toString("hex");
+  return crypto.scryptSync(pin, SERVER_SECRET, 16).toString("hex");
+}
+
+app.post("/api/register", express.json({ limit: "1kb" }), (req, res) => {
+  const room = checkPinRequest(req, res);
+  if (!room) return;
+  if (!IS_VERCEL) {
+    if (roomExists(room)) return res.status(409).json({ error: "This PIN is already in use. Pick another one or sign in." });
+    const rooms = readRooms().add(room);
+    if (rooms.size > 1000) return res.status(429).json({ error: "Too many PINs on this server." });
+    fs.writeFileSync(ROOMS_FILE, JSON.stringify([...rooms]), { mode: 0o600 });
+  }
+  res.json({ ok: true });
+});
+
+app.post("/api/login", express.json({ limit: "1kb" }), (req, res) => {
+  const room = checkPinRequest(req, res);
+  if (!room) return;
+  if (!IS_VERCEL && !roomExists(room)) {
+    return res.status(404).json({ error: "PIN not found. Create it first." });
+  }
   // File lama (sebelum ada PIN) dipindahkan ke ruang pertama yang masuk dari komputer server
   if (!IS_VERCEL && getClientIp(req) === "127.0.0.1") {
     loadItems();
@@ -225,7 +265,7 @@ function diskUsed() {
 
 function checkDisk(req, res, next) {
   if (diskUsed() + (Number(req.headers["content-length"]) || 0) > MAX_DISK_BYTES) {
-    return res.status(413).json({ error: "Penyimpanan penuh. Hapus file lama dulu." });
+    return res.status(413).json({ error: "Storage is full. Delete old files first." });
   }
   next();
 }
@@ -357,8 +397,13 @@ function getRoomId(req) {
   return sessionRoom(req);
 }
 
+// Beberapa tab dari perangkat yang sama dihitung sekali
 function getConnectedDevices(roomId = 'lan') {
-  return Array.from(sseClients.values()).filter((c) => (c.roomId || 'lan') === roomId);
+  const byId = new Map();
+  for (const c of sseClients.values()) {
+    if ((c.roomId || 'lan') === roomId) byId.set(c.id, c);
+  }
+  return Array.from(byId.values());
 }
 
 function broadcast(roomId, event, payload) {
@@ -444,6 +489,7 @@ app.get('/api/info', async (req, res) => {
     localUrl,
     qrSvg,
     roomId,
+    cloud: IS_VERCEL,
     clientCount: roomDevices.length,
     devices: roomDevices,
     itemCount: roomItemsCount
@@ -471,17 +517,6 @@ app.get('/api/events', (req, res) => {
   const device = detectDevice(req);
   const browser = detectBrowser(req);
   const kind = /iphone|ipad|android|mobile/i.test(device) ? 'mobile' : 'desktop';
-
-  // Replace stale connection from the same browser/device on refresh
-  for (const [oldRes, oldInfo] of sseClients.entries()) {
-    const sameDevice = deviceId
-      ? (oldInfo.roomId === roomId && oldInfo.deviceId === deviceId)
-      : (oldInfo.roomId === roomId && oldInfo.ip === clientIp && oldInfo.device === device && oldInfo.browser === browser);
-    if (sameDevice) {
-      sseClients.delete(oldRes);
-      try { oldRes.end(); } catch {}
-    }
-  }
 
   const clientInfo = {
     id: deviceId || crypto.randomBytes(6).toString('hex'),
@@ -528,7 +563,7 @@ app.get('/api/items', (req, res) => {
 app.post('/api/upload', rateLimit(40, 60_000), checkDisk, upload.array('files', 50), (req, res) => {
   const uploaded = req.files || [];
   if (uploaded.length === 0) {
-    return res.status(400).json({ error: 'Tidak ada file yang diunggah' });
+    return res.status(400).json({ error: "No file was uploaded" });
   }
 
   loadItems();
@@ -572,10 +607,10 @@ app.post('/api/upload', rateLimit(40, 60_000), checkDisk, upload.array('files', 
 app.post('/api/text', rateLimit(60, 60_000), (req, res) => {
   const rawText = (req.body?.text || '').toString().trim();
   if (!rawText) {
-    return res.status(400).json({ error: 'Teks tidak boleh kosong' });
+    return res.status(400).json({ error: "Text can't be empty" });
   }
   if (rawText.length > MAX_TEXT_LENGTH) {
-    return res.status(413).json({ error: 'Teks terlalu panjang (maks 500 KB)' });
+    return res.status(413).json({ error: "Text is too long (max 500 KB)" });
   }
 
   loadItems();
@@ -649,18 +684,18 @@ const EXT_MIME_MAP = {
 
 app.get('/api/files/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
-    return res.status(400).json({ error: 'ID file tidak valid' });
+    return res.status(400).json({ error: "Invalid file ID" });
   }
   loadItems();
   const roomId = getRoomId(req);
   const entry = items.find(it => it.id === req.params.id && it.type === 'file' && (it.roomId || 'lan') === roomId);
   if (!entry) {
-    return res.status(404).json({ error: 'File tidak ditemukan' });
+    return res.status(404).json({ error: "File not found" });
   }
 
   const filePath = path.resolve(UPLOAD_DIR, path.basename(entry.storedName));
   if (!filePath.startsWith(UPLOAD_DIR + path.sep) || !fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'File sudah tidak ada di disk' });
+    return res.status(404).json({ error: "File is no longer on disk" });
   }
 
   const rawMime = (entry.mimeType || '').toLowerCase().split(';')[0].trim();
@@ -681,13 +716,13 @@ app.get('/api/files/:id', (req, res) => {
 
 app.delete('/api/items/:id', (req, res) => {
   if (!ITEM_ID_RE.test(req.params.id || '')) {
-    return res.status(400).json({ error: 'ID item tidak valid' });
+    return res.status(400).json({ error: "Invalid item ID" });
   }
   loadItems();
   const roomId = getRoomId(req);
   const idx = items.findIndex(it => it.id === req.params.id && (it.roomId || 'lan') === roomId);
   if (idx === -1) {
-    return res.status(404).json({ error: 'Item tidak ditemukan' });
+    return res.status(404).json({ error: "Item not found" });
   }
 
   const [removed] = items.splice(idx, 1);
@@ -729,12 +764,12 @@ app.delete('/api/items', (req, res) => {
 app.use((err, _req, res, _next) => {
   console.error('Server error:', err.message);
   if (err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(413).json({ error: 'Ukuran file melebihi batas maksimal 2 GB' });
+    return res.status(413).json({ error: "File is larger than the 2 GB limit" });
   }
   if (err.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'Format JSON tidak valid' });
+    return res.status(400).json({ error: "Invalid JSON" });
   }
-  res.status(err.status || 500).json({ error: 'Terjadi kesalahan pada server' });
+  res.status(err.status || 500).json({ error: "Server error" });
 });
 
 // ----------------------------------------------------

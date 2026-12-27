@@ -10,7 +10,7 @@ class MiraveDropApp {
     this.filter = 'all';
     this.searchQuery = '';
     this.lanUrl = window.location.origin;
-    this.roomId = this.initRoomId();
+    this.cloud = false;
     this.deviceId = this.initDeviceId();
     this._localBlobUrls = new Map();
     this._deletedIds = this.loadDeletedIds();
@@ -74,11 +74,11 @@ class MiraveDropApp {
   }
 
   _cacheKey() {
-    return `mirave_drop_items_${this.roomId || 'lan'}`;
+    return `mirave_drop_items_${'pin'}`;
   }
 
   _deletedKey() {
-    return `mirave_drop_deleted_${this.roomId || 'lan'}`;
+    return `mirave_drop_deleted_${'pin'}`;
   }
 
   loadDeletedIds() {
@@ -118,36 +118,8 @@ class MiraveDropApp {
     } catch {}
   }
 
-  initRoomId() {
-    const h = window.location.hostname || '';
-    const isLocal = ['localhost', '127.0.0.1'].includes(h) || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
-    if (isLocal) return '';
-    try {
-      const params = new URLSearchParams(window.location.search);
-      let room = (params.get('room') || '').trim();
-      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
-        room = (localStorage.getItem('mirave_drop_room') || '').trim();
-      }
-      if (!/^[a-zA-Z0-9_-]{4,32}$/.test(room)) {
-        const bytes = new Uint8Array(6);
-        crypto.getRandomValues(bytes);
-        room = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      }
-      localStorage.setItem('mirave_drop_room', room);
-      if (params.get('room') !== room) {
-        params.set('room', room);
-        const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash || ''}`;
-        window.history.replaceState(null, '', nextUrl);
-      }
-      return room;
-    } catch {
-      return '';
-    }
-  }
-
   apiUrl(pathStr) {
     const u = new URL(pathStr, window.location.origin);
-    if (this.roomId) u.searchParams.set('room', this.roomId);
     return `${u.pathname}${u.search}`;
   }
 
@@ -356,6 +328,8 @@ class MiraveDropApp {
     try {
       const res = await fetch(this.apiUrl('/api/info'));
       const data = await res.json();
+      if (!res.ok) return;
+      this.cloud = Boolean(data.cloud);
       if (data.lanUrl) {
         this.lanUrl = data.lanUrl;
         if (this.lanUrlText) this.lanUrlText.textContent = data.lanUrl;
@@ -393,7 +367,7 @@ class MiraveDropApp {
         this.items = Array.from(merged.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         this.saveCachedItems();
         this.renderItems();
-        if (allowFastRetry && data.items.length === 0 && this.roomId) {
+        if (allowFastRetry && data.items.length === 0 && this.cloud) {
           setTimeout(() => this.loadItems(false), 600);
           setTimeout(() => this.loadItems(false), 1500);
         }
@@ -530,7 +504,7 @@ class MiraveDropApp {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const isCloud = Boolean(this.roomId);
+    const isCloud = this.cloud;
     const VERCEL_SAFE_LIMIT = 4.2 * 1024 * 1024;
     if (isCloud) {
       const tooBig = files.find((f) => (f.size || 0) > VERCEL_SAFE_LIMIT);
